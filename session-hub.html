@@ -79,6 +79,20 @@
   .sidebar-collapsed #sidebar-stats { display: none; }
   #session-list { flex: 1; overflow-y: auto; padding: 4px 0; }
 
+  /* ── Connection status bar ── */
+  #conn-status {
+    padding: 8px 12px; border-top: 1px solid var(--border);
+    font-size: 10px; color: var(--text-dim); display: flex; align-items: center; gap: 6px;
+    flex-shrink: 0; letter-spacing: 0.3px;
+  }
+  .sidebar-collapsed #conn-status span { display: none; }
+  #conn-status .conn-dot {
+    width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  }
+  .conn-ok { background: var(--green); box-shadow: 0 0 4px var(--green); }
+  .conn-err { background: var(--red); box-shadow: 0 0 4px var(--red); animation: pulse-amber 1.5s infinite; }
+  .conn-local { background: var(--text-dim); }
+
   /* Sidebar items - expanded */
   .session-item {
     padding: 8px 12px; cursor: pointer; border-left: 3px solid transparent;
@@ -139,6 +153,17 @@
     display: none;
   }
   #btn-back:hover { color: var(--text); border-color: var(--text-dim); }
+  .breadcrumb { display: none; align-items: center; gap: 6px; font-size: 13px; }
+  .breadcrumb .bc-home {
+    color: var(--text-dim); cursor: pointer; text-decoration: none;
+    transition: color 0.1s;
+  }
+  .breadcrumb .bc-home:hover { color: var(--text); }
+  .breadcrumb .bc-sep { color: var(--text-muted); font-size: 10px; }
+  .breadcrumb .bc-current { color: var(--text); font-weight: 600; }
+  .in-conversation .breadcrumb { display: flex; }
+  .in-conversation #btn-back { display: none !important; }
+  .in-conversation #header-title { display: none; }
 
   /* ── Workbench ── */
   #workbench { flex:1; overflow-y:auto; padding:20px 24px 40px; }
@@ -451,11 +476,117 @@
   .identity-filter {
     background: var(--bg-surface); border: 1px solid var(--border);
     color: var(--text); font-size: 11px; padding: 3px 8px;
-    border-radius: 4px; cursor: pointer;
+    border-radius: 4px; cursor: pointer; margin-left: auto;
   }
   .identity-badge {
     font-size: 11px; margin-left: 4px;
   }
+
+  /* ── Modal overlay (token entry / setup) ── */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 500;
+    background: rgba(10,10,16,0.85);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-box {
+    background: var(--bg-card); border: 1px solid var(--text-muted);
+    border-radius: 8px; padding: 28px 32px; width: min(420px, 90vw);
+    animation: ov-rise 0.15s ease;
+  }
+  .modal-box h2 {
+    font-size: 16px; font-weight: 600; color: var(--text); margin-bottom: 16px;
+  }
+  .modal-box p {
+    font-size: 12px; color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;
+  }
+  .modal-input {
+    width: 100%; background: var(--bg-surface); border: 1px solid var(--border);
+    color: var(--text); font-size: 13px; padding: 8px 12px; border-radius: 4px;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    margin-bottom: 12px; outline: none;
+  }
+  .modal-input:focus { border-color: var(--purple); }
+  .modal-btn {
+    background: var(--purple); color: #fff; border: none; font-size: 12px;
+    font-weight: 600; padding: 8px 20px; border-radius: 4px; cursor: pointer;
+    letter-spacing: 0.3px; transition: opacity 0.12s;
+  }
+  .modal-btn:hover { opacity: 0.85; }
+  .modal-btn:disabled { opacity: 0.4; cursor: default; }
+  .modal-btn-secondary {
+    background: none; border: 1px solid var(--border); color: var(--text-dim);
+    font-size: 12px; padding: 8px 16px; border-radius: 4px; cursor: pointer;
+    margin-left: 8px;
+  }
+  .modal-btn-secondary:hover { border-color: var(--text-dim); color: var(--text); }
+  .modal-error {
+    font-size: 11px; color: var(--red); margin-top: 8px;
+  }
+  .modal-token-display {
+    background: var(--bg-surface); border: 1px dashed var(--amber-border);
+    padding: 10px 14px; border-radius: 4px; margin: 12px 0;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: 12px; color: var(--amber); word-break: break-all;
+    user-select: all;
+  }
+  .callsign-option {
+    display: inline-block; background: var(--bg-surface); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 4px; cursor: pointer; margin: 4px;
+    font-size: 13px; transition: all 0.1s;
+  }
+  .callsign-option:hover { border-color: var(--purple); }
+  .callsign-option.selected { border-color: var(--purple); background: rgba(167,139,250,0.1); }
+
+  /* ── Admin panel (slide-in) ── */
+  .admin-panel {
+    position: fixed; top: 0; right: -400px; bottom: 0; z-index: 300;
+    width: 380px; background: var(--bg-sidebar); border-left: 1px solid var(--border);
+    transition: right 0.2s ease; overflow-y: auto; padding: 20px;
+  }
+  .admin-panel.open { right: 0; }
+  .admin-panel h3 {
+    font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 16px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .admin-close {
+    background: none; border: none; color: var(--text-dim); cursor: pointer;
+    font-size: 14px; padding: 4px;
+  }
+  .admin-close:hover { color: var(--text); }
+  .admin-identity-item {
+    padding: 10px 12px; border-radius: 6px; margin-bottom: 6px;
+    background: var(--bg-card); border: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .admin-identity-item .ident-name {
+    font-size: 12px; font-weight: 600; color: var(--text); flex: 1;
+  }
+  .admin-identity-item .ident-callsign {
+    font-size: 12px; color: var(--text-dim);
+  }
+  .admin-identity-item .ident-status {
+    font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 3px;
+  }
+  .ident-enabled { background: var(--green-dim); color: var(--green); }
+  .ident-disabled { background: rgba(244,112,103,0.12); color: var(--red); }
+  .admin-btn {
+    background: none; border: 1px solid var(--border); color: var(--text-dim);
+    font-size: 10px; padding: 2px 8px; border-radius: 3px; cursor: pointer;
+  }
+  .admin-btn:hover { border-color: var(--text-dim); color: var(--text); }
+  .admin-section {
+    margin-top: 20px; padding-top: 16px; border-top: 1px dashed var(--border);
+  }
+  .admin-section h4 {
+    font-size: 11px; font-weight: 700; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 10px;
+  }
+  #admin-toggle {
+    background: none; border: none; color: var(--text-muted); cursor: pointer;
+    font-size: 14px; padding: 4px; margin-left: 8px;
+  }
+  #admin-toggle:hover { color: var(--text); }
+  .server-mode #admin-toggle { display: inline-block; }
 </style>
 </head>
 <body>
@@ -467,13 +598,26 @@
     </div>
     <div id="sidebar-stats"></div>
     <div id="session-list"></div>
+    <div id="conn-status">
+      <span class="conn-dot conn-local" id="conn-dot"></span>
+      <span id="conn-label">LOCAL</span>
+    </div>
   </aside>
   <main id="main">
     <div id="main-header">
       <button id="btn-back">◀ 工作台</button>
+      <div class="breadcrumb" id="breadcrumb">
+        <span class="bc-home" id="bc-home">Workbench</span>
+        <span class="bc-sep">›</span>
+        <span class="bc-current" id="bc-current"></span>
+      </div>
       <span class="title" id="header-title">Workbench</span>
       <span class="subtitle" id="header-sub"></span>
+      <select class="identity-filter server-only" id="identity-filter">
+        <option value="">All devices</option>
+      </select>
       <span class="server-only" id="server-identity"></span>
+      <button id="admin-toggle" style="display:none" title="Admin">⚙</button>
     </div>
     <div id="workbench">
       <div id="needs-input-zone" class="hidden">
@@ -495,6 +639,8 @@
     <div id="messages" class="hidden"></div>
   </main>
 </div>
+<div id="token-modal" style="display:none"></div>
+<div class="admin-panel" id="admin-panel"></div>
 <script>
 marked.setOptions({
   highlight: function(code, lang) {
@@ -531,7 +677,15 @@ var hubCaps = {mode: 'local'};
 fetchJson('/api/capabilities').then(function(caps) {
   hubCaps = caps || {mode: 'local'};
   applyServerMode();
-}).catch(function() {});
+  checkServerAuth();
+  if (hubCaps.mode === 'server') {
+    connDot.className = 'conn-dot conn-ok';
+    connLabel.textContent = 'CONNECTED';
+  }
+}).catch(function() {
+  connDot.className = 'conn-dot conn-err';
+  connLabel.textContent = 'OFFLINE';
+});
 
 function applyServerMode() {
   if (hubCaps.mode !== 'server') return;
@@ -541,6 +695,357 @@ function applyServerMode() {
     idEl.textContent = (hubCaps.identity.callSign || '') + ' ' + (hubCaps.identity.name || '');
     idEl.className = 'identity-badge server-only';
   }
+  if (hubCaps.identity && hubCaps.identity.isAdmin) {
+    var toggle = document.getElementById('admin-toggle');
+    if (toggle) toggle.style.display = 'inline-block';
+  }
+}
+
+/* ── Token entry modal ── */
+function showTokenModal() {
+  var modal = document.getElementById('token-modal');
+  var box = document.createElement('div');
+  box.className = 'modal-backdrop';
+
+  var inner = document.createElement('div');
+  inner.className = 'modal-box';
+
+  var h2 = document.createElement('h2');
+  h2.textContent = 'Enter Token';
+  inner.appendChild(h2);
+
+  var p = document.createElement('p');
+  p.textContent = 'Paste your Dan Flow token to access the hub.';
+  inner.appendChild(p);
+
+  var input = document.createElement('input');
+  input.className = 'modal-input';
+  input.placeholder = 'df_...';
+  input.type = 'password';
+  inner.appendChild(input);
+
+  var errEl = document.createElement('div');
+  errEl.className = 'modal-error';
+  inner.appendChild(errEl);
+
+  var btn = document.createElement('button');
+  btn.className = 'modal-btn';
+  btn.textContent = 'Connect';
+  btn.addEventListener('click', function() {
+    var token = input.value.trim();
+    if (!token) { errEl.textContent = 'Token required'; return; }
+    btn.disabled = true;
+    fetch('/api/sessions', {headers: {'Authorization': 'Bearer ' + token}})
+      .then(function(r) {
+        if (r.ok) {
+          localStorage.setItem('danflow_token', token);
+          modal.style.display = 'none';
+          location.reload();
+        } else {
+          errEl.textContent = 'Invalid or disabled token';
+          btn.disabled = false;
+        }
+      }).catch(function() {
+        errEl.textContent = 'Cannot reach server';
+        btn.disabled = false;
+      });
+  });
+  inner.appendChild(btn);
+
+  box.appendChild(inner);
+  modal.replaceChildren(box);
+  modal.style.display = '';
+  input.focus();
+}
+
+/* ── Setup flow modal ── */
+function showSetupModal() {
+  var modal = document.getElementById('token-modal');
+  var box = document.createElement('div');
+  box.className = 'modal-backdrop';
+
+  var inner = document.createElement('div');
+  inner.className = 'modal-box';
+
+  var h2 = document.createElement('h2');
+  h2.textContent = 'Welcome to Dan Flow';
+  inner.appendChild(h2);
+
+  var p = document.createElement('p');
+  p.textContent = 'First time setup. Choose an identity name for this device.';
+  inner.appendChild(p);
+
+  var input = document.createElement('input');
+  input.className = 'modal-input';
+  input.placeholder = 'e.g. gunegg-mbp';
+  inner.appendChild(input);
+
+  var errEl = document.createElement('div');
+  errEl.className = 'modal-error';
+  inner.appendChild(errEl);
+
+  var btn = document.createElement('button');
+  btn.className = 'modal-btn';
+  btn.textContent = 'Create Identity';
+  btn.addEventListener('click', function() {
+    var name = input.value.trim();
+    if (!name) { errEl.textContent = 'Name required'; return; }
+    btn.disabled = true;
+    fetch('/api/setup', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: name}),
+    }).then(function(r) { return r.json(); }).then(function(data) {
+      if (data.token) {
+        showTokenResult(data.token, data.callSignSuggestions || []);
+      } else {
+        errEl.textContent = data.detail || 'Setup failed';
+        btn.disabled = false;
+      }
+    }).catch(function() {
+      errEl.textContent = 'Cannot reach server';
+      btn.disabled = false;
+    });
+  });
+  inner.appendChild(btn);
+
+  box.appendChild(inner);
+  modal.replaceChildren(box);
+  modal.style.display = '';
+  input.focus();
+}
+
+function showTokenResult(token, suggestions) {
+  var modal = document.getElementById('token-modal');
+  var box = document.createElement('div');
+  box.className = 'modal-backdrop';
+
+  var inner = document.createElement('div');
+  inner.className = 'modal-box';
+
+  var h2 = document.createElement('h2');
+  h2.textContent = 'Identity Created';
+  inner.appendChild(h2);
+
+  var p = document.createElement('p');
+  p.textContent = 'Save this token — it will only be shown once.';
+  inner.appendChild(p);
+
+  var tokenEl = document.createElement('div');
+  tokenEl.className = 'modal-token-display';
+  tokenEl.textContent = token;
+  inner.appendChild(tokenEl);
+
+  if (suggestions.length > 0) {
+    var p2 = document.createElement('p');
+    p2.textContent = 'Choose a call sign:';
+    inner.appendChild(p2);
+
+    var csContainer = document.createElement('div');
+    var selectedCs = '';
+    suggestions.forEach(function(s) {
+      var opt = document.createElement('span');
+      opt.className = 'callsign-option';
+      opt.textContent = s.emoji + ' ' + s.words;
+      opt.addEventListener('click', function() {
+        csContainer.querySelectorAll('.callsign-option').forEach(function(o) { o.classList.remove('selected'); });
+        opt.classList.add('selected');
+        selectedCs = s.emoji + ' ' + s.words;
+      });
+      csContainer.appendChild(opt);
+    });
+    inner.appendChild(csContainer);
+  }
+
+  var btn = document.createElement('button');
+  btn.className = 'modal-btn';
+  btn.textContent = 'Enter Hub';
+  btn.style.marginTop = '16px';
+  btn.addEventListener('click', function() {
+    localStorage.setItem('danflow_token', token);
+    if (selectedCs) {
+      fetch('/api/capabilities', {headers: {'Authorization': 'Bearer ' + token}})
+        .then(function(r) { return r.json(); })
+        .then(function(caps) {
+          if (caps.identity && caps.identity.id) {
+            return fetch('/api/identities/' + caps.identity.id + '/callsign', {
+              method: 'POST',
+              headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
+              body: JSON.stringify({call_sign: selectedCs}),
+            });
+          }
+        }).finally(function() { location.reload(); });
+    } else {
+      location.reload();
+    }
+  });
+  inner.appendChild(btn);
+
+  box.appendChild(inner);
+  modal.replaceChildren(box);
+}
+
+/* ── Server auth check on load ── */
+function checkServerAuth() {
+  if (hubCaps.mode !== 'server') return;
+  var token = localStorage.getItem('danflow_token');
+  if (!token) {
+    fetchJson('/api/setup-status').then(function(data) {
+      if (data && !data.initialized) {
+        showSetupModal();
+      } else {
+        showTokenModal();
+      }
+    }).catch(function() { showTokenModal(); });
+  }
+}
+
+/* ── Identity filter ── */
+var elIdentityFilter = document.getElementById('identity-filter');
+if (elIdentityFilter) {
+  elIdentityFilter.addEventListener('change', function() {
+    poll();
+  });
+}
+
+function updateIdentityFilter(sessions) {
+  if (hubCaps.mode !== 'server' || !elIdentityFilter) return;
+  var names = {};
+  sessions.forEach(function(s) {
+    if (s.identity && s.identity.name) {
+      names[s.identity.name] = s.identity.callSign || s.identity.name;
+    }
+  });
+  var current = elIdentityFilter.value;
+  var opts = '<option value="">All devices</option>';
+  Object.keys(names).sort().forEach(function(n) {
+    var sel = n === current ? ' selected' : '';
+    opts += '<option value="' + n + '"' + sel + '>' + (names[n] || n) + '</option>';
+  });
+  elIdentityFilter.textContent = '';
+  Object.keys(names).sort().forEach(function(n) {
+    var opt = document.createElement('option');
+    opt.value = n;
+    opt.textContent = names[n] || n;
+    if (n === current) opt.selected = true;
+    elIdentityFilter.appendChild(opt);
+  });
+  var allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = 'All devices';
+  if (!current) allOpt.selected = true;
+  elIdentityFilter.prepend(allOpt);
+}
+
+/* ── Admin panel ── */
+var adminPanel = document.getElementById('admin-panel');
+var adminOpen = false;
+
+document.getElementById('admin-toggle').addEventListener('click', function() {
+  adminOpen = !adminOpen;
+  adminPanel.classList.toggle('open', adminOpen);
+  if (adminOpen) loadAdminPanel();
+});
+
+function loadAdminPanel() {
+  fetchJson('/api/identities').then(function(identities) {
+    if (!Array.isArray(identities)) return;
+
+    var frag = document.createDocumentFragment();
+
+    var hdr = document.createElement('h3');
+    hdr.textContent = 'Admin';
+    var closeBtn = document.createElement('button');
+    closeBtn.className = 'admin-close';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', function() {
+      adminOpen = false;
+      adminPanel.classList.remove('open');
+    });
+    hdr.appendChild(closeBtn);
+    frag.appendChild(hdr);
+
+    var section = document.createElement('div');
+    var sh4 = document.createElement('h4');
+    sh4.textContent = 'Identities';
+    section.appendChild(sh4);
+
+    identities.forEach(function(ident) {
+      var item = document.createElement('div');
+      item.className = 'admin-identity-item';
+
+      var nameEl = document.createElement('span');
+      nameEl.className = 'ident-name';
+      nameEl.textContent = ident.name;
+      item.appendChild(nameEl);
+
+      if (ident.callSign) {
+        var csEl = document.createElement('span');
+        csEl.className = 'ident-callsign';
+        csEl.textContent = ident.callSign;
+        item.appendChild(csEl);
+      }
+
+      var statusEl = document.createElement('span');
+      statusEl.className = 'ident-status ' + (ident.enabled ? 'ident-enabled' : 'ident-disabled');
+      statusEl.textContent = ident.enabled ? 'ON' : 'OFF';
+      item.appendChild(statusEl);
+
+      if (!ident.isAdmin) {
+        var toggleBtn = document.createElement('button');
+        toggleBtn.className = 'admin-btn';
+        toggleBtn.textContent = ident.enabled ? 'Disable' : 'Enable';
+        toggleBtn.addEventListener('click', function() {
+          var action = ident.enabled ? 'disable' : 'enable';
+          fetch('/api/identities/' + ident.id + '/' + action, {
+            method: 'POST',
+            headers: {'Authorization': 'Bearer ' + localStorage.getItem('danflow_token')},
+          }).then(function() { loadAdminPanel(); });
+        });
+        item.appendChild(toggleBtn);
+      }
+
+      section.appendChild(item);
+    });
+    frag.appendChild(section);
+
+    var addSection = document.createElement('div');
+    addSection.className = 'admin-section';
+    var ah4 = document.createElement('h4');
+    ah4.textContent = 'Add Identity';
+    addSection.appendChild(ah4);
+
+    var addInput = document.createElement('input');
+    addInput.className = 'modal-input';
+    addInput.placeholder = 'Identity name';
+    addInput.style.marginBottom = '8px';
+    addSection.appendChild(addInput);
+
+    var addBtn = document.createElement('button');
+    addBtn.className = 'modal-btn';
+    addBtn.textContent = 'Create';
+    addBtn.addEventListener('click', function() {
+      var name = addInput.value.trim();
+      if (!name) return;
+      fetch('/api/identities', {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + localStorage.getItem('danflow_token'),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({name: name}),
+      }).then(function(r) { return r.json(); }).then(function(data) {
+        if (data.token) {
+          showTokenResult(data.token, data.callSignSuggestions || []);
+          loadAdminPanel();
+        }
+      });
+    });
+    addSection.appendChild(addBtn);
+    frag.appendChild(addSection);
+
+    adminPanel.replaceChildren(frag);
+  });
 }
 
 elMsgs.addEventListener('scroll', function() {
@@ -553,16 +1058,24 @@ document.getElementById('sidebar-toggle').addEventListener('click', function() {
   this.textContent = sidebarCollapsed ? '▶' : '◀';
 });
 
-elBtnBack.addEventListener('click', function() {
+var elMain = document.getElementById('main');
+var elBcHome = document.getElementById('bc-home');
+var elBcCurrent = document.getElementById('bc-current');
+
+function goWorkbench() {
   currentKey = null;
   lastMsgCount = 0;
   showWorkbench();
-});
+}
+
+elBtnBack.addEventListener('click', goWorkbench);
+elBcHome.addEventListener('click', goWorkbench);
 
 function showWorkbench() {
   elWorkbench.classList.remove('hidden');
   elMsgs.classList.add('hidden');
   elBtnBack.style.display = 'none';
+  elMain.classList.remove('in-conversation');
   elTitle.textContent = 'Workbench';
   elSub.textContent = '';
   document.querySelectorAll('.session-item.selected').forEach(function(el) {
@@ -574,6 +1087,7 @@ function showConversation() {
   elWorkbench.classList.add('hidden');
   elMsgs.classList.remove('hidden');
   elBtnBack.style.display = '';
+  elMain.classList.add('in-conversation');
 }
 
 /* ── Badge helpers ── */
@@ -689,6 +1203,13 @@ function buildCard(s) {
     badge.className = 'card-input-badge ' + (s.inputType === 'hard' ? 'input-badge-hard' : 'input-badge-soft');
     badge.textContent = s.inputType === 'hard' ? 'BLOCKED' : 'IDLE?';
     top.appendChild(badge);
+  }
+
+  if (s.identity && s.identity.callSign) {
+    var idBadge = document.createElement('span');
+    idBadge.className = 'identity-badge';
+    idBadge.textContent = s.identity.callSign;
+    top.appendChild(idBadge);
   }
 
   div.appendChild(top);
@@ -1015,6 +1536,13 @@ function buildSessionItem(s) {
     top.appendChild(subBadge);
   }
 
+  if (s.identity && s.identity.callSign) {
+    var idBadge = document.createElement('span');
+    idBadge.className = 'identity-badge';
+    idBadge.textContent = s.identity.callSign;
+    top.appendChild(idBadge);
+  }
+
   div.appendChild(top);
 
   var meta = document.createElement('div');
@@ -1062,13 +1590,32 @@ function buildMsgEl(m) {
   return div;
 }
 
+var connDot = document.getElementById('conn-dot');
+var connLabel = document.getElementById('conn-label');
+var connOk = true;
+
+function setConnState(ok) {
+  if (ok === connOk) return;
+  connOk = ok;
+  if (hubCaps.mode === 'server') {
+    connDot.className = 'conn-dot ' + (ok ? 'conn-ok' : 'conn-err');
+    connLabel.textContent = ok ? 'CONNECTED' : 'DISCONNECTED';
+  } else {
+    connDot.className = 'conn-dot ' + (ok ? 'conn-local' : 'conn-err');
+    connLabel.textContent = ok ? 'LOCAL' : 'OFFLINE';
+  }
+}
+
 function fetchJson(url) {
   var opts = {};
   var token = localStorage.getItem('danflow_token');
   if (token) {
     opts.headers = {'Authorization': 'Bearer ' + token};
   }
-  return fetch(url, opts).then(function(r) { return r.json(); });
+  return fetch(url, opts).then(function(r) {
+    setConnState(true);
+    return r.json();
+  });
 }
 
 function loadMessages() {
@@ -1077,6 +1624,7 @@ function loadMessages() {
     if (data.error) return;
 
     elTitle.textContent = data.project;
+    elBcCurrent.textContent = data.project;
     elSub.textContent = badgeText(data.source) + ' · ' + data.id.substring(0,8) + '… · ' + data.messages.length + ' messages';
 
     if (data.messages.length === lastMsgCount) return;
@@ -1098,14 +1646,19 @@ function loadMessages() {
 
 /* ── Poll ── */
 function poll() {
-  fetchJson('/api/sessions').then(function(sessions) {
+  var url = '/api/sessions';
+  if (hubCaps.mode === 'server' && elIdentityFilter && elIdentityFilter.value) {
+    url += '?identity=' + encodeURIComponent(elIdentityFilter.value);
+  }
+  fetchJson(url).then(function(sessions) {
     renderSessionList(sessions);
+    updateIdentityFilter(sessions);
     if (currentKey) {
       return loadMessages();
     } else {
       renderWorkbench(sessions);
     }
-  }).catch(function(){});
+  }).catch(function(){ setConnState(false); });
 }
 
 poll();

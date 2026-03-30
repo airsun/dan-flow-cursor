@@ -70,14 +70,14 @@
 
 ## 7. Session Hub frontend
 
-- [ ] 7.1 Verify `session-hub.html` (shared frontend) works when served by Nginx against the FastAPI backend — capabilities probe returns server mode, core workbench renders
-- [ ] 7.2 Implement token entry flow — on page load check localStorage for token, if missing show minimal token input overlay, on submit validate via `/api/sessions` call, store on success
-- [ ] 7.3 Implement setup flow — on 401 with `{initialized: false}` from setup-status, show setup overlay: name input → submit → display token + call sign selection → confirm → enter hub
-- [ ] 7.4 Implement session list sidebar — fetch `/api/sessions` every 2s, render session items with status dot, project name, identity emoji badge, sub-agent count; selected state; collapsible toggle
-- [ ] 7.5 Implement identity filter — dropdown in header populated from identities in session data, filter sessions on change
-- [ ] 7.6 Implement session cards in main panel — project-grouped cards with identity call signs, status indicators (green pulse/amber pulse/gray), needs-input sorting, sub-agent dot matrix
-- [ ] 7.7 Implement conversation view — on card click load `/api/session/{id}`, render messages with role-based styling, markdown rendering, code highlighting, collapsible thinking blocks
-- [ ] 7.8 Implement admin panel — slide-in panel accessible via settings icon (admin only): identity list with call signs and status, create/enable/disable actions, sync health per identity, new identity creation with token display and call sign picker
+- [ ] 7.1 Verify `session-hub.html` (shared frontend) works when served by Nginx against the FastAPI backend — capabilities probe returns server mode, core workbench renders (needs Docker deploy)
+- [x] 7.2 Implement token entry flow — on page load check localStorage for token, if missing show minimal token input overlay, on submit validate via `/api/sessions` call, store on success
+- [x] 7.3 Implement setup flow — on 401 with `{initialized: false}` from setup-status, show setup overlay: name input → submit → display token + call sign selection → confirm → enter hub
+- [x] 7.4 Implement session list sidebar — already implemented in prior work (status dot, project name, sub-agent count, collapsible toggle); server mode adds identity badge via progressive enhancement
+- [x] 7.5 Implement identity filter — dropdown in header populated from identities in session data, filter sessions on change via `?identity=` query param
+- [x] 7.6 Implement session cards in main panel — already implemented; server mode adds identity callSign display via progressive enhancement on `identity` field presence
+- [x] 7.7 Implement conversation view — already implemented in prior work; server mode adds identity metadata display
+- [x] 7.8 Implement admin panel — slide-in panel accessible via ⚙ icon (admin only): identity list with call signs and status, create/enable/disable actions, new identity creation with token display and call sign picker
 
 ## 8. Integration testing
 

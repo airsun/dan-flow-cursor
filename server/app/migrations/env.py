@@ -14,9 +14,10 @@ from app import models  # noqa: E402, F401
 
 target_metadata = Base.metadata
 
-db_url = os.environ.get("DATABASE_URL_SYNC", config.get_main_option("sqlalchemy.url"))
-if db_url:
-    config.set_main_option("sqlalchemy.url", db_url)
+raw_url = os.environ.get("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+if raw_url:
+    sync_url = raw_url.replace("postgresql+asyncpg://", "postgresql://")
+    config.set_main_option("sqlalchemy.url", sync_url)
 
 
 def run_migrations_offline():

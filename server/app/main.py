@@ -1,13 +1,17 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 import subprocess
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 
 from .config import settings
 
 logger = logging.getLogger("danflow")
+
+STATIC_HTML = Path(settings.STATIC_HTML_PATH)
 
 
 def run_migrations():
@@ -26,8 +30,27 @@ def run_migrations():
         raise
 
 
+async def check_db():
+    """Verify DB is reachable; raise with actionable message on failure."""
+    from .database import engine
+    from sqlalchemy import text
+
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as e:
+        msg = (
+            f"Cannot connect to database: {e}\n"
+            "  If using local DB:    docker compose --profile local-db up\n"
+            "  If using external DB: set DATABASE_URL environment variable"
+        )
+        logger.error(msg)
+        raise RuntimeError(msg) from e
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await check_db()
     run_migrations()
     yield
 
@@ -73,3 +96,10 @@ async def capabilities(authorization: str | None = None):
                     "isAdmin": ident.is_admin,
                 }
     return base
+
+
+@app.get("/{full_path:path}")
+async def serve_frontend(request: Request, full_path: str):
+    if STATIC_HTML.is_file():
+        return FileResponse(STATIC_HTML, media_type="text/html")
+    return JSONResponse({"error": "frontend not found", "hint": str(STATIC_HTML)}, status_code=404)
