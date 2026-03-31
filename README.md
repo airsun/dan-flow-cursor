@@ -1,89 +1,113 @@
 # Dan Flow
 
-Cursor / Claude Code 会话看板。实时监控所有 AI 编码会话，一眼看清哪些在跑、哪些等你输入。
-
-**统一 Hub 架构** — 同一套代码，本地无 DB 直接运行，配了 DB 就获得多设备同步和身份管理能力。
+Cursor / Claude Code 会话看板：实时看哪些会话在跑、哪些在等你输入。  
+**一套 `danflow` 程序**：不设数据库 = 本机轻量看板；接上 PostgreSQL = 管理 Hub + 多设备同步。
 
 ---
 
-## 架构概览
+## 按目标阅读（先选路径，再下钻）
 
-Dan Flow 由三端协作：
+读文档和写代码一样：**先想清楚「我要达成什么」**，再进细节，比从上往下线性扫更高效。
 
-| 端 | 说明 | 进程 |
-|----|------|------|
-| **本地 Hub** | 每台开发机上的轻量看板，直接扫描本机 JSONL 转录文件，无需数据库 | `danflow serve`（不设 `DB_HOST`） |
-| **管理 Hub** | 中心化看板 + API，配了 PostgreSQL，汇聚所有设备的会话，提供身份管理 | `danflow serve`（设了 `DB_HOST`）或 Docker 容器 |
-| **Sync Agent** | 守护进程，把本机会话推送到管理 Hub | `python3 agent/danflow_sync.py` |
+| 我想… | 请先读 | 关键动作 |
+|--------|--------|----------|
+| **只用本机看板**（不要库、不要同步） | [模式 A](#模式-a本机看板) | `pip install -e .` → `danflow serve` → 打开 `7890` |
+| **部署带库的中心 Hub**（团队 / 服务器） | [模式 B](#模式-b管理-hub-部署) + [身份与 Token](#身份与-token) | 配 `DB_*` 或 Docker → `serve` → **先做 setup 拿 token** |
+| **本机把三端都跑起来调试** | [模式 C](#模式-c全本地联调) | PG → 管理 Hub → 本地 Hub → **Token → Agent** |
+| **让本机会话推到管理 Hub** | **[身份与 Token](#身份与-token)** → [Sync Agent](#sync-agent) | `curl` 拿 `df_…` → 写 `~/.dan-flow/config.yaml` |
+| **库连不上 / migrate 报错** | [PostgreSQL 排错](#postgresql-排错) | `danflow db-check` 与 `serve` 同环境变量 |
 
-> **同一套 `danflow` 代码**，有无 `DB_HOST` 决定本地 Hub 还是管理 Hub。
+> **易混点（刻意放在最前）**  
+> - **`DB_PASSWORD`**：给 Hub 进程用（含 `docker run -e`）。  
+> - **`DANFLOW_DB_PASSWORD`**：只在本仓库 **`docker compose`** 里用，用来填进容器的 `DB_PASSWORD`。  
+> - 环境里若有 **`DATABASE_URL`**，会**盖过**所有 `DB_USER` / `DB_PASSWORD` / `DB_NAME`。
 
+---
+
+## 目录
+
+- [身份与 Token](#身份与-token) — **多设备 / Agent 前必做**
+- [模式 A：本机看板](#模式-a本机看板)
+- [模式 B：管理 Hub 部署](#模式-b管理-hub-部署)
+- [模式 C：全本地联调](#模式-c全本地联调)
+- [Sync Agent](#sync-agent)
+- [架构说明](#架构说明)
+- [LLM 配置](#llm-配置)
+- [看板功能](#看板功能)
+- [附录](#附录)
+
+---
+
+<a id="身份与-token"></a>
+
+## 身份与 Token
+
+**只有「管理 Hub」（配置了 PostgreSQL）才有身份与 Token。** 本地无 DB 的 Hub 没有这一步。
+
+下面命令里的 **`http://localhost:8000`** 请改成**你实际的管理 Hub 地址（含端口）**，例如 `http://localhost:8480`。
+
+### 1）第一次：创建管理员（仅一次）
+
+```bash
+curl -sS -X POST http://localhost:8000/api/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "yourname"}'
 ```
-开发机 A                          服务器 / 管理机
-┌────────────┐                   ┌──────────────────┐
-│ 本地 Hub   │  (只看自己)        │  管理 Hub        │
-│ :7890      │                   │  :8000           │
-└────────────┘                   │  ┌────────────┐  │
-┌────────────┐   ── push ──────► │  │ PostgreSQL │  │
-│ Sync Agent │                   │  └────────────┘  │
-└────────────┘                   └──────────────────┘
-                                        ▲
-开发机 B                                │
-┌────────────┐                          │
-│ Sync Agent │   ── push ───────────────┘
-└────────────┘
+
+响应 JSON 里的 **`token`**（`df_` 开头）**只返回这一次**，请复制保存。
+
+### 2）以后：给新设备发 Token（管理员操作）
+
+```bash
+curl -sS -X POST http://localhost:8000/api/identities \
+  -H 'Authorization: Bearer df_你的管理员token' \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "another-device"}'
 ```
 
----
+同样从响应里取新设备的 **`token`**。
 
-## 运行模式
+### 3）给 Sync Agent 用：写入配置文件
 
-| 模式 | 本地 Hub | 管理 Hub | Sync Agent | 适用场景 |
-|------|----------|----------|------------|----------|
-| **A — 只看板** | 本机跑 | — | — | 最快体验，只看本机会话 |
-| **B — 管理 Hub 部署** | 各开发机按需 | 服务器上（Docker 或裸跑） | 各开发机上 | 多设备/多人协作 |
-| **C — 全本地联调** | 本机跑（`:7890`） | 本机跑（`:8000`） | 本机跑 | 开发调试三端代码 |
+路径固定：**`~/.dan-flow/config.yaml`**（或 `config.json`）。**`server_url` 必须与浏览器打开的管理 Hub 完全一致（含端口）。**
 
-### 环境变量约定
+```yaml
+server_url: http://localhost:8000
+token: df_粘贴上面的token
+```
 
-- Hub 进程只认 **`DB_HOST`、`DB_USER`、`DB_PASSWORD`、`DB_NAME`、`DATABASE_URL`** 等（完整清单见 [容器环境变量](#容器环境变量清单)）。
-- `docker-compose.yml` 用宿主变量 **`DANFLOW_DB_PASSWORD`** 注入容器内的 **`DB_PASSWORD`**（二者名字不同，注意区分）。
-- **`docker run -e` 请直接写 `DB_PASSWORD`**，不要用 `DANFLOW_DB_PASSWORD`。
+> **Agent 报 `401`？** 优先检查：`server_url` 端口是否和 Hub 一致、token 是否整段复制无空格、是否换过库导致旧 token 失效。
 
 ---
 
-## 模式 A — 本地 Hub（无数据库）
+<a id="模式-a本机看板"></a>
+
+## 模式 A：本机看板
 
 ```bash
 pip install -e .
 danflow serve
 ```
 
-打开 **http://localhost:7890**
+浏览器打开 **http://localhost:7890**。自动轮询本机 `~/.cursor/projects/`、`~/.claude/projects/` 下的 `.jsonl`。
 
-自动扫描 `~/.cursor/projects/` 和 `~/.claude/projects/` 下的 `.jsonl` 转录文件，2 秒轮询。
+### `danflow serve` 常用参数
 
-### CLI 参数
-
-```
-danflow serve [OPTIONS]
-```
-
-| 参数 | 说明 | 默认值 |
-|------|------|--------|
+| 参数 | 说明 | 默认 |
+|------|------|------|
 | `--host` | 监听地址 | `0.0.0.0` |
-| `--port` | 监听端口 | `7890`（无 DB）/ `8000`（有 DB） |
-| `--reload` | 代码变更自动重载（开发用） | off |
+| `--port` | 端口 | 无 DB：`7890`；有 DB：`8000` |
+| `--reload` | 改代码自动重启 | 关 |
 
 ---
 
-## 模式 B — 管理 Hub 部署
+<a id="模式-b管理-hub-部署"></a>
 
-管理 Hub 需要 PostgreSQL。支持裸跑、`docker run`、`docker compose` 三种方式。
+## 模式 B：管理 Hub 部署
 
-### 裸跑（直接进程）
+需要 PostgreSQL；启动时会自动跑 Alembic migration。
 
-确保 PostgreSQL 已创建好库和用户，然后：
+### 裸跑
 
 ```bash
 pip install -e .
@@ -95,31 +119,27 @@ DB_NAME=danflow \
 danflow serve --port 8000
 ```
 
-浏览器访问 **http://localhost:8000**。首次需 [初始化管理员与 Token](#初始化--token)。
+浏览器访问你设的端口。然后按 **[身份与 Token](#身份与-token)** 完成 setup。
 
-Hub 启动时自动执行 Alembic migration，无需手动建表。
+<a id="postgresql-排错"></a>
 
-#### PostgreSQL 连接排错
+### PostgreSQL 排错
 
-与 `serve` **同一套环境变量**下运行（与 Alembic 子进程相同，用 `psycopg` 同步连接）：
+与 `serve` **同一套环境变量**执行：
 
 ```bash
 DB_HOST=192.168.x.x DB_USER=dan DB_PASSWORD='…' DB_NAME=dan-flow danflow db-check
 ```
 
-输出会标明配置来自 **`DATABASE_URL` 还是 `DB_*`**（若环境里误留了 `DATABASE_URL`，会覆盖分项变量）、并做 `SELECT 1`。再对照库上用 `psql` / DBeaver 能连上的那一组参数是否一致。
+可看到配置来自 **`DATABASE_URL` 还是 `DB_*`**，并用与迁移相同的 `psycopg` 做 `SELECT 1`。
 
-### Docker 部署
+若 **`db-check` 成功但 `serve` 在 Migration 阶段仍报密码错误**：请确认已使用包含 `migrations/env.py` 修复的代码版本（曾用 `str(URL)` 导致密码变成字面量 `***`）。
 
-#### 构建镜像
+### Docker
 
-```bash
-docker build -t dan-flow-hub:latest .
-```
+构建：`docker build -t dan-flow-hub:latest .`
 
-#### docker run（外置 PostgreSQL）
-
-直连已有 PostgreSQL（**用 `DB_PASSWORD`，不是 `DANFLOW_DB_PASSWORD`**）：
+**`docker run` 使用 `DB_PASSWORD`（不要用 `DANFLOW_DB_PASSWORD`）。** 密码含 `@` 时建议：`-e 'DB_PASSWORD=…'`。
 
 ```bash
 docker run -d \
@@ -133,20 +153,7 @@ docker run -d \
   dan-flow-hub:latest
 ```
 
-密码含 `@` 等特殊字符时，建议整体加单引号：`-e 'DB_PASSWORD=P@ssw0rding'`。
-
-最简形式（DB 在同一 Docker 网络内，用户名/库名均为默认 `danflow`）：
-
-```bash
-docker run -d --name danflow-hub \
-  --network my-net \
-  -p 8000:8000 \
-  -e DB_HOST=pg \
-  -e DB_PASSWORD=changeme \
-  dan-flow-hub:latest
-```
-
-挂载本地前端 HTML（改 `session-hub.html` 即时生效）：
+挂载本地 `session-hub.html`：
 
 ```bash
 docker run -d --name danflow-hub \
@@ -156,80 +163,69 @@ docker run -d --name danflow-hub \
   dan-flow-hub:latest
 ```
 
-使用完整 `DATABASE_URL`（与 `DB_*` 二选一；URL 中密码特殊字符需编码，如 `@` → `%40`）：
+使用 `DATABASE_URL` 时与 `DB_*` 二选一；URL 里密码中的 `@` 需写成 `%40`。
 
-```bash
-docker run -d --name danflow-hub \
-  -p 8000:8000 \
-  -e DATABASE_URL='postgresql+asyncpg://user:pass%40word@dbhost:5432/danflow' \
-  dan-flow-hub:latest
-```
+### docker compose
 
-#### docker compose
-
-项目根目录提供了 `docker-compose.yml`，支持两种场景：
-
-**场景 1 — 自带 PostgreSQL（单机 / 开发）**
+**场景 1 — 自带 PostgreSQL**
 
 ```bash
 DANFLOW_DB_PASSWORD=changeme docker compose --profile local-db up -d
 ```
 
-启动 Hub + PostgreSQL；密码通过 `DANFLOW_DB_PASSWORD` 同时注入两个服务。
-
-**场景 2 — 仅 Hub，连接外部数据库**
+**场景 2 — 只起 Hub，连外部库**
 
 ```bash
 DB_HOST=your-db-host DANFLOW_DB_PASSWORD=changeme docker compose up -d
 ```
 
-仅启动 Hub。若外部库用户/库名不是默认值：
+自定义用户/库名示例：
 
 ```bash
 DB_HOST=192.168.x.x DB_USER=dan DB_NAME=dan-flow \
   DANFLOW_DB_PASSWORD=secret docker compose up -d
 ```
 
-#### 容器环境变量清单
+<details>
+<summary><strong>附录：容器 / compose 环境变量表（点击展开）</strong></summary>
 
-| 变量 | 作用 | 默认值 | 备注 |
-|------|------|--------|------|
-| `DB_HOST` | PostgreSQL 主机 | — | **设了就启用 DB 模式** |
-| `DB_PORT` | PostgreSQL 端口 | `5432` | |
-| `DB_USER` | PostgreSQL 用户 | `danflow` | |
-| `DB_PASSWORD` | PostgreSQL 密码 | `danflow` | **`docker run` 必须用此名** |
-| `DB_NAME` | PostgreSQL 库名 | `danflow` | |
-| `DATABASE_URL` | 完整连接串 | — | 设了则优先于分项 `DB_*` |
-| `DANFLOW_LLM_API_KEY` | OpenAI 兼容 API 密钥 | — | 不设则用本地词表 fallback |
-| `DANFLOW_LLM_BASE_URL` | API 根路径（含 `/v1`） | `https://api.openai.com/v1` | 仅 `DANFLOW_LLM_API_KEY` 存在时生效 |
-| `DANFLOW_LLM_MODEL` | 模型名 | `gpt-4o-mini` | 须与网关支持的模型 ID 一致 |
-| `DANFLOW_LLM_TIMEOUT` | 请求超时（秒） | `15` | |
-| `DANFLOW_CLAUDE_API_KEY` | （已弃用） | — | 仅作 `DANFLOW_LLM_API_KEY` 的回退 |
-| `DANFLOW_IDENTITY_NAME` | Hub 自身身份名 | — | 无 DB 时显示在前端 |
-| `DANFLOW_IDENTITY_CALLSIGN` | Hub 自身 call sign | — | 搭配上一项 |
-| `STATIC_HTML_PATH` | 前端 HTML 路径 | `/app/static/index.html` | 容器内已内置 |
-| `DANFLOW_SOURCES` | JSONL 源配置（JSON） | Cursor + Claude 默认路径 | 仅无 DB 模式有效 |
+**Hub 容器（`docker run` 或 compose 内）**
 
-#### compose 环境变量
+| 变量 | 作用 | 默认 | 备注 |
+|------|------|------|------|
+| `DB_HOST` | PostgreSQL 主机 | — | 设了即 DB 模式 |
+| `DB_PORT` | 端口 | `5432` | |
+| `DB_USER` | 用户 | `danflow` | |
+| `DB_PASSWORD` | 密码 | `danflow` | **`docker run` 用此名** |
+| `DB_NAME` | 库名 | `danflow` | |
+| `DATABASE_URL` | 完整 URL | — | 优先于 `DB_*` |
+| `DANFLOW_LLM_API_KEY` | OpenAI 兼容密钥 | — | 不设则 call sign 走本地词表 |
+| `DANFLOW_LLM_BASE_URL` | 根 URL（含 `/v1`） | 见代码默认 | |
+| `DANFLOW_LLM_MODEL` | 模型 ID | `gpt-4o-mini` | |
+| `DANFLOW_LLM_TIMEOUT` | 超时秒数 | `15` | |
+| `DANFLOW_CLAUDE_API_KEY` | 已弃用 | — | 仅作 LLM key 回退 |
+| `DANFLOW_IDENTITY_*` | Hub 展示用身份 | — | 无 DB 时前端展示 |
+| `STATIC_HTML_PATH` | 前端 HTML | 容器内默认 | |
+| `DANFLOW_SOURCES` | JSONL 源 JSON | 默认 Cursor+Claude | 仅无 DB 模式 |
 
-| 变量 | 作用 | 默认值 |
-|------|------|--------|
-| `DANFLOW_DB_PASSWORD` | 注入容器内 `DB_PASSWORD`；`local-db` 时亦为 PG 密码 | 场景 1 必填 |
-| `DB_HOST` | Hub 连库地址 | `db`（指向 compose 内库） |
-| `DB_PORT` | 端口 | `5432` |
-| `DB_USER` / `DB_NAME` | 见 compose `hub.environment` | `danflow` |
-| `DANFLOW_PORT` | 宿主机映射到 Hub 8000 的端口 | `8000` |
-| `DANFLOW_LLM_*` | 同上表 | — |
+**仅 compose 宿主侧**
+
+| 变量 | 作用 |
+|------|------|
+| `DANFLOW_DB_PASSWORD` | 写入容器内 `DB_PASSWORD`；`local-db` 时也是 Postgres 密码 |
+| `DANFLOW_PORT` | 映射到 Hub `8000` 的宿主机端口 |
+
+</details>
 
 ---
 
-## 模式 C — 全本地联调（三端同机）
+<a id="模式-c全本地联调"></a>
 
-开发时在一台机器上同时跑本地 Hub、管理 Hub、Sync Agent，便于调试全链路。
+## 模式 C：全本地联调
+
+顺序建议：**数据库 → 管理 Hub →（可选）本地 Hub → 身份 Token → Agent**。
 
 ### 1. 数据库
-
-本机安装 PostgreSQL，或用 Docker 只跑 PG：
 
 ```bash
 docker run -d --name danflow-pg \
@@ -240,9 +236,9 @@ docker run -d --name danflow-pg \
   postgres:17-alpine
 ```
 
-也可用 compose 的 `local-db` profile（但需自行给 `db` 服务加 `ports: ["5432:5432"]` 以便宿主机进程连接）。
+若用 compose 只起 `db`，需给 `db` 加 `ports: ["5432:5432"]` 才能让宿主机上的 `danflow` 连上。
 
-### 2. 管理 Hub（端口 8000）
+### 2. 管理 Hub（示例端口 8000）
 
 ```bash
 pip install -e .
@@ -252,100 +248,88 @@ DB_PASSWORD=devpass \
 danflow serve --port 8000 --reload
 ```
 
-`--reload` 改 `danflow/` 或 `session-hub.html` 自动重启。前端文件默认从仓库根目录的 `session-hub.html` 加载（`pip install -e .` 时的项目路径）。
-
-### 3. 本地 Hub（端口 7890）
-
-新开一个终端：
+### 3. 本地 Hub（示例端口 7890，新终端）
 
 ```bash
 danflow serve --port 7890
 ```
 
-不设 `DB_HOST`，纯本地 JSONL 模式。
+不设 `DB_HOST`。
 
-### 4. Sync Agent
+### 4. Token + Agent
 
-先到管理 Hub [初始化并拿到 Token](#初始化--token)，创建 `~/.dan-flow/config.yaml`：
-
-```yaml
-server_url: http://127.0.0.1:8000
-token: df_your_token_here
-```
-
-新开一个终端：
+按 **[身份与 Token](#身份与-token)** 对 `http://127.0.0.1:8000`（或你的端口）做 setup，再配 `~/.dan-flow/config.yaml`，最后：
 
 ```bash
 python3 agent/danflow_sync.py
 ```
 
-Agent 会把本机的 Cursor / Claude 会话推送到管理 Hub（`:8000`），同时本地 Hub（`:7890`）也在直接扫描 JSONL 展示相同会话。
+### 联调自检
 
-### 联调验证
-
-| 检查项 | 方法 |
-|--------|------|
-| 管理 Hub 健康 | `curl http://127.0.0.1:8000/health` |
-| 本地 Hub 健康 | `curl http://127.0.0.1:7890/health` |
-| Agent 推送成功 | Agent 日志无报错；管理 Hub 看板出现会话 |
-| 前端改动生效 | 改 `session-hub.html` → 刷新浏览器（`--reload` 时自动重启） |
+| 检查 | 命令 / 现象 |
+|------|-------------|
+| 管理 Hub | `curl http://127.0.0.1:8000/health` |
+| 本地 Hub | `curl http://127.0.0.1:7890/health` |
+| Agent | 日志无报错；管理 Hub 看板出现会话 |
 
 ---
 
-## 初始化 & Token
-
-首次使用管理 Hub（有 DB）需创建管理员身份：
-
-```bash
-curl -X POST http://localhost:8000/api/setup \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "yourname"}'
-```
-
-返回中包含 `token`（`df_` 开头），**仅显示一次，请妥善保存**。
-
-管理员可创建更多身份：
-
-```bash
-curl -X POST http://localhost:8000/api/identities \
-  -H 'Authorization: Bearer df_yourtoken' \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "another-device"}'
-```
-
----
+<a id="sync-agent"></a>
 
 ## Sync Agent
 
-在每台需要同步的设备上创建 `~/.dan-flow/config.yaml`（或 `config.json`）：
+**配置前提**：已完成 **[身份与 Token](#身份与-token)**，并把 **`df_…` token** 写入 **`~/.dan-flow/config.yaml`** 或 **`config.json`**。
 
 ```yaml
 server_url: https://your-server.example.com
 token: df_...
 ```
 
-启动 Agent：
-
 ```bash
 python3 agent/danflow_sync.py
 ```
 
-Agent 零外部依赖（纯标准库），5 秒轮询，自动发现会话文件。网络断开自动进入 OFFLINE 低功耗模式（30s→5min 递增探测），恢复后自动重连。
+零第三方依赖（标准库），默认 5s 轮询；断网会进入 OFFLINE 退避，恢复后自动重连。
 
-| 配置项 | 默认值 | 说明 |
-|--------|--------|------|
-| `server_url` | — | 管理 Hub 地址（必填） |
-| `token` | — | 身份 token（必填） |
-| `poll_interval` | `5` | 轮询间隔（秒） |
-| `batch_size` | `65536` | 单次推送上限（字节） |
-| `device_name` | 主机名 | 设备标识 |
-| `sources` | Cursor + Claude 默认路径 | 自定义扫描路径 |
+| 配置项 | 默认 | 说明 |
+|--------|------|------|
+| `server_url` | — | 管理 Hub 根地址（必填） |
+| `token` | — | `df_` token（必填） |
+| `poll_interval` | `5` | 秒 |
+| `batch_size` | `65536` | 单次推送字节上限 |
+| `device_name` | 主机名 | 设备展示名 |
+| `sources` | Cursor+Claude 路径 | 自定义 JSONL 根目录 |
 
 ---
 
-## LLM 配置（可选）
+<a id="架构说明"></a>
 
-管理 Hub 可接入 OpenAI 兼容 API 自动生成 call sign：
+## 架构说明
+
+| 端 | 作用 | 怎么跑 |
+|----|------|--------|
+| **本地 Hub** | 只看本机 JSONL | `danflow serve` 且**不设** `DB_HOST` |
+| **管理 Hub** | 中心看板 + API + 身份 | `danflow serve` **且设** `DB_HOST`（或 Docker） |
+| **Sync Agent** | 把本机会话推到管理 Hub | `python3 agent/danflow_sync.py` |
+
+```
+开发机 A                         服务器 / 本机管理端
+┌────────────┐                  ┌──────────────────┐
+│ 本地 Hub   │                  │  管理 Hub        │
+│ :7890      │                  │  :8000 / 自定义   │
+└────────────┘                  │  ┌────────────┐  │
+┌────────────┐  ── push ──────► │  │ PostgreSQL │  │
+│ Sync Agent │                  │  └────────────┘  │
+└────────────┘                  └──────────────────┘
+```
+
+---
+
+<a id="llm-配置"></a>
+
+## LLM 配置
+
+管理 Hub 可接 OpenAI 兼容网关生成 call sign；不配则本地词表 fallback。
 
 ```bash
 docker run -d --name danflow-hub \
@@ -357,33 +341,40 @@ docker run -d --name danflow-hub \
   dan-flow-hub:latest
 ```
 
-自建网关（GPUStack 等）：
-
-```bash
-  -e DANFLOW_LLM_BASE_URL=http://gpustack.example.com/v1 \
-  -e DANFLOW_LLM_API_KEY=your-key \
-  -e DANFLOW_LLM_MODEL=your-model-id
-```
-
-不配 LLM 变量时，call sign 使用本地词表确定性 fallback，不影响核心功能。
+自建网关时改 `DANFLOW_LLM_BASE_URL` / `DANFLOW_LLM_MODEL` 即可。
 
 ---
 
+<a id="看板功能"></a>
+
 ## 看板功能
 
-- **Workbench 首页** — 卡片网格展示所有会话，按 全部 / 活跃 / Cursor / Claude 筛选
-- **Needs Input 置顶** — 等待输入的会话琥珀色高亮，区分 BLOCKED（hard）和 IDLE?（soft）
-- **状态感知** — 三色状态点：🟢 执行中 / 🟠 等待输入 / ⚪ 空闲
-- **子代理聚合** — 主会话卡片上用点阵展示子代理状态，点击展开详情
-- **对话详情** — 点击卡片查看完整对话，Markdown 渲染 + 代码高亮
-- **多身份** — 有 DB 时支持多设备/多人协作，每个身份有独立 call sign
-- **Capabilities-driven** — 前端根据 `/api/capabilities` 返回的字段自适应 UI
+- **Workbench** — 卡片网格，按全部 / 活跃 / Cursor / Claude 筛选  
+- **Needs Input 置顶** — 等待输入高亮（BLOCKED / IDLE?）  
+- **状态点** — 执行中 / 等待输入 / 空闲  
+- **子代理** — 主卡片点阵，可展开  
+- **对话详情** — Markdown + 代码高亮  
+- **多身份** — 有 DB 时每人/每设备独立 call sign  
+- **Capabilities** — 前端随 `/api/capabilities` 自适应  
 
-## 技术栈
+---
+
+<a id="附录"></a>
+
+## 附录
+
+### 技术栈
 
 | 组件 | 技术 |
 |------|------|
-| Hub | FastAPI + Uvicorn（统一 `danflow` 包） |
-| 数据库 | PostgreSQL 17 + SQLAlchemy + Alembic（可选） |
-| Agent | Python 3.10+ 标准库，零依赖 |
-| 前端 | 单 HTML，CDN 加载 marked / highlight.js / DOMPurify |
+| Hub | FastAPI + Uvicorn，`danflow` 包 |
+| 数据库 | PostgreSQL + SQLAlchemy + Alembic（可选） |
+| Agent | Python 3.10+ 标准库 |
+| 前端 | 单 HTML + CDN（marked / highlight.js / DOMPurify） |
+
+### 文档结构说明（为何这样排）
+
+- **文首「按目标阅读」**：减少「从头读到尾才找到 Token」的挫败感，符合**任务驱动**阅读习惯。  
+- **身份与 Token 独立成章、在模式 B 之前**：同步与 Agent 的**硬前置**集中呈现，避免散落在后文。  
+- **大表收入 `<details>`**：需要查参考时再展开，降低首屏**认知负荷**。  
+- **重复信息只在一处写全**：其它章节用链接指回，避免多处改写不同步。

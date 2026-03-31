@@ -14,7 +14,11 @@ from danflow.models import Base  # noqa: E402
 target_metadata = Base.metadata
 
 if settings.has_db:
-    config.set_main_option("sqlalchemy.url", str(settings.database_url_sync))
+    # str(URL) masks the password as "***" — Alembic would then authenticate with literal asterisks.
+    # render_as_string(hide_password=False) yields %-encoded credentials; ConfigParser treats "%"
+    # as interpolation unless escaped as "%%" (see Alembic set_main_option docs).
+    _url = settings.database_url_sync.render_as_string(hide_password=False)
+    config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))
 
 
 def run_migrations_offline():
