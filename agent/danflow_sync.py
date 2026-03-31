@@ -23,7 +23,8 @@ from pathlib import Path
 # ── Config ──────────────────────────────────────────────────────
 
 CONFIG_DIR = Path.home() / ".dan-flow"
-CONFIG_FILE = CONFIG_DIR / "config.json"
+CONFIG_YAML = CONFIG_DIR / "config.yaml"
+CONFIG_JSON = CONFIG_DIR / "config.json"
 STATE_FILE = CONFIG_DIR / "sync-state.json"
 
 DEFAULT_SOURCES = [
@@ -34,13 +35,28 @@ DEFAULT_SOURCES = [
 log = logging.getLogger("danflow-sync")
 
 
-def load_config() -> dict:
-    if not CONFIG_FILE.exists():
-        log.error("Config not found: %s", CONFIG_FILE)
-        log.error("Create it with: {\"server_url\": \"https://...\", \"token\": \"df_...\"}")
+def _load_yaml(path: Path) -> dict:
+    try:
+        import yaml
+        with open(path) as f:
+            return yaml.safe_load(f) or {}
+    except ImportError:
+        log.error("config.yaml found but PyYAML not installed. Install it or use config.json.")
         sys.exit(1)
-    with open(CONFIG_FILE) as f:
-        cfg = json.load(f)
+
+
+def load_config() -> dict:
+    if CONFIG_YAML.exists():
+        cfg = _load_yaml(CONFIG_YAML)
+    elif CONFIG_JSON.exists():
+        with open(CONFIG_JSON) as f:
+            cfg = json.load(f)
+    else:
+        log.error("Config not found. Create one of:")
+        log.error("  %s (YAML, preferred)", CONFIG_YAML)
+        log.error("  %s (JSON)", CONFIG_JSON)
+        log.error('Example: {"server_url": "https://...", "token": "df_..."}')
+        sys.exit(1)
     cfg.setdefault("poll_interval", 5)
     cfg.setdefault("batch_size", 65536)
     cfg.setdefault("device_name", os.uname().nodename)
@@ -159,7 +175,6 @@ class SyncClient:
         self.port = parsed.port or (443 if self.scheme == "https" else 80)
         self.base_path = parsed.path.rstrip("/")
         self.token = token
-        self._backoff = 1
 
     def _conn(self):
         if self.scheme == "https":
@@ -174,41 +189,44 @@ class SyncClient:
             "Content-Type": "application/json",
         }
 
-    def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict] | None:
+        """Single attempt. Returns (status, data) or None on network failure."""
         url = self.base_path + path
         data = json.dumps(body).encode() if body else None
 
-        while True:
+        try:
+            conn = self._conn()
+            conn.request(method, url, body=data, headers=self._headers())
+            resp = conn.getresponse()
+            status = resp.status
+            raw = resp.read().decode()
+            conn.close()
+
+            if status == 401:
+                log.error("Authentication failed (401). Check your token.")
+                sys.exit(1)
+
             try:
-                conn = self._conn()
-                conn.request(method, url, body=data, headers=self._headers())
-                resp = conn.getresponse()
-                status = resp.status
-                raw = resp.read().decode()
-                conn.close()
+                return status, json.loads(raw)
+            except json.JSONDecodeError:
+                return status, {"raw": raw}
 
-                self._backoff = 1
+        except (OSError, http.client.HTTPException) as e:
+            log.warning("Network error: %s", e)
+            return None
 
-                if status == 401:
-                    log.error("Authentication failed (401). Check your token.")
-                    sys.exit(1)
-
-                try:
-                    return status, json.loads(raw)
-                except json.JSONDecodeError:
-                    return status, {"raw": raw}
-
-            except (OSError, http.client.HTTPException) as e:
-                log.warning("Network error: %s, retry in %ds", e, self._backoff)
-                time.sleep(self._backoff)
-                self._backoff = min(self._backoff * 2, 60)
-
-    def handshake(self, files: list[dict]) -> dict:
+    def handshake(self, files: list[dict]) -> dict | None:
         payload = {"files": [{"path": f["path"], "size": f["size"], "source": f["source"]} for f in files]}
-        status, data = self.request("POST", "/sync/handshake", payload)
+        result = self.request("POST", "/sync/handshake", payload)
+        if result is None:
+            return None
+        status, data = result
+        if status == 503:
+            log.warning("Server returned 503 (no DB configured)")
+            return None
         if status != 200:
             log.error("Handshake failed: %d %s", status, data)
-            return {"offsets": {}}
+            return None
         return data
 
     def push(self, file_path: str, source: str, project_hint: str | None,
@@ -223,16 +241,40 @@ class SyncClient:
             "offset": offset,
             "data": data,
         }
-        status, resp = self.request("POST", "/sync/push", payload)
+        result = self.request("POST", "/sync/push", payload)
+        if result is None:
+            return None
+        status, resp = result
         if status == 200:
             return resp
         elif status == 409:
             server_offset = resp.get("detail", {}).get("serverOffset", 0)
             log.warning("Offset mismatch for %s, trusting server offset %d", file_path, server_offset)
             return {"ack_offset": server_offset, "conflict": True}
+        elif status == 503:
+            log.warning("Server returned 503 (no DB) for push")
+            return None
         else:
             log.error("Push failed: %d %s", status, resp)
             return None
+
+    def health_check(self) -> bool:
+        """GET /health — returns True if server is reachable and responding."""
+        result = self.request("GET", "/health")
+        if result is None:
+            return False
+        status, _ = result
+        return status == 200
+
+
+# ── State machine constants ─────────────────────────────────────
+
+ONLINE = "ONLINE"
+OFFLINE = "OFFLINE"
+FAILURE_THRESHOLD = 3
+HEALTH_INTERVAL_MIN = 30
+HEALTH_INTERVAL_MAX = 300
+SLEEP_WAKE_GAP = 60
 
 
 # ── Main sync loop ──────────────────────────────────────────────
@@ -244,6 +286,9 @@ class SyncAgent:
         self.state = load_state()
         self.running = True
         self.last_poll_time = time.time()
+        self.net_state = ONLINE
+        self.consecutive_failures = 0
+        self.health_interval = HEALTH_INTERVAL_MIN
 
     def run(self):
         log.info("Dan Flow Sync Agent starting")
@@ -253,18 +298,37 @@ class SyncAgent:
         files = discover_files(self.cfg["sources"])
         log.info("  Tracking %d files", len(files))
 
-        self._do_handshake(files)
+        if not self._do_handshake(files):
+            self._transition_offline("initial handshake failed")
 
         while self.running:
             now = time.time()
-            if now - self.last_poll_time > 300:
-                log.info("Detected time gap (sleep/wake?), re-handshaking")
-                files = discover_files(self.cfg["sources"])
-                self._do_handshake(files)
+            gap = now - self.last_poll_time
+
+            if gap > SLEEP_WAKE_GAP:
+                log.info("Detected time gap (%.0fs, sleep/wake?), immediate health check", gap)
+                if self.client.health_check():
+                    self._transition_online("post-wake health check passed")
+                    files = discover_files(self.cfg["sources"])
+                    self._do_handshake(files)
+                else:
+                    self._transition_offline("post-wake health check failed")
 
             self.last_poll_time = now
+
+            if self.net_state == OFFLINE:
+                if self.client.health_check():
+                    self._transition_online("health probe succeeded")
+                    files = discover_files(self.cfg["sources"])
+                    self._do_handshake(files)
+                else:
+                    time.sleep(self.health_interval)
+                    self.health_interval = min(self.health_interval * 2, HEALTH_INTERVAL_MAX)
+                    continue
+
             files = discover_files(self.cfg["sources"])
             pushed = 0
+            cycle_failed = False
 
             for f in files:
                 if not self.running:
@@ -297,10 +361,16 @@ class SyncAgent:
                                 self.state["offsets"][f["path"]] = local_offset
                                 remaining = f["size"] - local_offset
                                 pushed += 1
+                                self._record_success()
                             else:
+                                self._record_failure()
+                                cycle_failed = True
                                 break
                 except OSError as e:
                     log.warning("Cannot read %s: %s", f["path"], e)
+
+                if cycle_failed:
+                    break
 
             if pushed > 0:
                 save_state(self.state)
@@ -308,8 +378,11 @@ class SyncAgent:
 
             time.sleep(self.cfg["poll_interval"])
 
-    def _do_handshake(self, files: list[dict]):
+    def _do_handshake(self, files: list[dict]) -> bool:
         resp = self.client.handshake(files)
+        if resp is None:
+            self._record_failure()
+            return False
         server_offsets = resp.get("offsets", {})
         for path, server_off in server_offsets.items():
             local_off = self.state["offsets"].get(path, 0)
@@ -317,6 +390,31 @@ class SyncAgent:
                 log.info("Server behind for %s (%d < %d), trusting server", path, server_off, local_off)
             self.state["offsets"][path] = server_off
         save_state(self.state)
+        self._record_success()
+        return True
+
+    def _record_success(self):
+        self.consecutive_failures = 0
+        if self.net_state == OFFLINE:
+            self._transition_online("request succeeded")
+
+    def _record_failure(self):
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= FAILURE_THRESHOLD and self.net_state == ONLINE:
+            self._transition_offline(f"{self.consecutive_failures} consecutive failures")
+
+    def _transition_online(self, reason: str):
+        if self.net_state != ONLINE:
+            log.info("OFFLINE → ONLINE: %s", reason)
+        self.net_state = ONLINE
+        self.consecutive_failures = 0
+        self.health_interval = HEALTH_INTERVAL_MIN
+
+    def _transition_offline(self, reason: str):
+        if self.net_state != OFFLINE:
+            log.warning("ONLINE → OFFLINE: %s", reason)
+        self.net_state = OFFLINE
+        self.health_interval = HEALTH_INTERVAL_MIN
 
     def stop(self):
         self.running = False

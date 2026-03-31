@@ -672,24 +672,23 @@ var elWbEmpty = document.getElementById('wb-empty');
 var elTabs = document.getElementById('wb-tabs');
 var currentTab = 'all';
 var lastSessions = [];
-var hubCaps = {mode: 'local'};
+var hubCaps = {};
 
 fetchJson('/api/capabilities').then(function(caps) {
-  hubCaps = caps || {mode: 'local'};
-  applyServerMode();
-  checkServerAuth();
-  if (hubCaps.mode === 'server') {
-    connDot.className = 'conn-dot conn-ok';
-    connLabel.textContent = 'CONNECTED';
-  }
+  hubCaps = caps || {};
+  applyCapabilities();
+  checkAuth();
+  connDot.className = 'conn-dot conn-ok';
+  connLabel.textContent = 'CONNECTED';
 }).catch(function() {
   connDot.className = 'conn-dot conn-err';
   connLabel.textContent = 'OFFLINE';
 });
 
-function applyServerMode() {
-  if (hubCaps.mode !== 'server') return;
-  document.body.classList.add('server-mode');
+function applyCapabilities() {
+  if (hubCaps.identityManagement || hubCaps.syncEnabled) {
+    document.body.classList.add('server-mode');
+  }
   var idEl = document.getElementById('server-identity');
   if (idEl && hubCaps.identity) {
     idEl.textContent = (hubCaps.identity.callSign || '') + ' ' + (hubCaps.identity.name || '');
@@ -885,9 +884,9 @@ function showTokenResult(token, suggestions) {
   modal.replaceChildren(box);
 }
 
-/* ── Server auth check on load ── */
-function checkServerAuth() {
-  if (hubCaps.mode !== 'server') return;
+/* ── Auth check on load (only when identityManagement is active) ── */
+function checkAuth() {
+  if (!hubCaps.identityManagement) return;
   var token = localStorage.getItem('danflow_token');
   if (!token) {
     fetchJson('/api/setup-status').then(function(data) {
@@ -909,7 +908,7 @@ if (elIdentityFilter) {
 }
 
 function updateIdentityFilter(sessions) {
-  if (hubCaps.mode !== 'server' || !elIdentityFilter) return;
+  if (!hubCaps.identityManagement || !elIdentityFilter) return;
   var names = {};
   sessions.forEach(function(s) {
     if (s.identity && s.identity.name) {
@@ -1597,13 +1596,8 @@ var connOk = true;
 function setConnState(ok) {
   if (ok === connOk) return;
   connOk = ok;
-  if (hubCaps.mode === 'server') {
-    connDot.className = 'conn-dot ' + (ok ? 'conn-ok' : 'conn-err');
-    connLabel.textContent = ok ? 'CONNECTED' : 'DISCONNECTED';
-  } else {
-    connDot.className = 'conn-dot ' + (ok ? 'conn-local' : 'conn-err');
-    connLabel.textContent = ok ? 'LOCAL' : 'OFFLINE';
-  }
+  connDot.className = 'conn-dot ' + (ok ? 'conn-ok' : 'conn-err');
+  connLabel.textContent = ok ? 'CONNECTED' : 'OFFLINE';
 }
 
 function fetchJson(url) {
@@ -1647,7 +1641,7 @@ function loadMessages() {
 /* ── Poll ── */
 function poll() {
   var url = '/api/sessions';
-  if (hubCaps.mode === 'server' && elIdentityFilter && elIdentityFilter.value) {
+  if (hubCaps.identityManagement && elIdentityFilter && elIdentityFilter.value) {
     url += '?identity=' + encodeURIComponent(elIdentityFilter.value);
   }
   fetchJson(url).then(function(sessions) {

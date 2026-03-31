@@ -1,0 +1,40 @@
+services:
+  db:
+    profiles: ["local-db"]
+    image: postgres:17-alpine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: danflow
+      POSTGRES_USER: danflow
+      POSTGRES_PASSWORD: ${DANFLOW_DB_PASSWORD:?set DANFLOW_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U danflow"]
+      interval: 5s
+      retries: 5
+
+  hub:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+    ports:
+      - "${DANFLOW_PORT:-8000}:8000"
+    volumes:
+      - ./session-hub.html:/app/static/index.html:ro
+    environment:
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-danflow}
+      DB_PASSWORD: ${DANFLOW_DB_PASSWORD:-danflow}
+      DB_NAME: ${DB_NAME:-danflow}
+      DANFLOW_LLM_BASE_URL: ${DANFLOW_LLM_BASE_URL:-}
+      DANFLOW_LLM_API_KEY: ${DANFLOW_LLM_API_KEY:-}
+      DANFLOW_LLM_MODEL: ${DANFLOW_LLM_MODEL:-}
+      DANFLOW_LLM_TIMEOUT: ${DANFLOW_LLM_TIMEOUT:-}
+      DANFLOW_CLAUDE_API_KEY: ${DANFLOW_CLAUDE_API_KEY:-}
+      STATIC_HTML_PATH: /app/static/index.html
+
+volumes:
+  pgdata:
