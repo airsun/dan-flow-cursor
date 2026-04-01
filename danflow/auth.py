@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import settings
-from .database import get_db
+from .database import get_db_optional
 from .models import Identity
 
 
@@ -22,9 +22,9 @@ def hash_token(token: str) -> str:
 
 async def get_current_identity(
     authorization: str | None = Header(None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession | None = Depends(get_db_optional),
 ) -> Identity:
-    if not settings.has_db:
+    if not settings.has_db or db is None:
         raise HTTPException(503, "Authentication requires database")
 
     if not authorization or not authorization.startswith("Bearer "):
@@ -48,10 +48,10 @@ async def get_current_identity(
 
 async def require_hub_data_auth(
     authorization: str | None = Header(None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession | None = Depends(get_db_optional),
 ) -> Identity | None:
     """Require Bearer token when DB exists and at least one identity is seeded (hub data is not public)."""
-    if not settings.has_db:
+    if not settings.has_db or db is None:
         return None
     cnt = await db.scalar(select(func.count(Identity.id)))
     if not cnt:

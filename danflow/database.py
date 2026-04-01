@@ -28,6 +28,19 @@ async def get_db():
         yield session
 
 
+async def get_db_optional():
+    """Yield a session when DB is configured; otherwise None.
+
+    Use for dependencies that must run on both MemoryStore (no DB) and DBStore paths,
+    so FastAPI does not resolve ``get_db`` (which raises) before the handler can branch.
+    """
+    if async_session_factory is None:
+        yield None
+        return
+    async with async_session_factory() as session:
+        yield session
+
+
 def run_migrations():
     """Run alembic upgrade head. Package must include alembic.ini + migrations/ (see pyproject package-data)."""
     pkg_root = Path(__file__).resolve().parent
