@@ -38,6 +38,7 @@ async def capabilities(
                 ident = row.scalar_one_or_none()
                 if ident and ident.enabled:
                     result["identity"] = {
+                        "id": str(ident.id),
                         "name": ident.name,
                         "callSign": ident.call_sign,
                         "isAdmin": ident.is_admin,

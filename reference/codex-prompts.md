@@ -9,11 +9,13 @@ dan-ultra-workflow 研发阶段使用的 Codex CLI prompt 模板。每个模板�
 用于研发阶段步骤 1：评估 design 和 spec 的技术可行性。
 
 **调用方式：**
+
 ```bash
 codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
 ```
 
 **模板：**
+
 ```
 你是一位资深技术架构师，请对以下功能的设计方案进行技术评审。
 
@@ -46,12 +48,18 @@ codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
 
 用于研发阶段步骤 3：所有 tasks 完成后对代码进行评审。
 
-**调用方式：**
+**Codex CLI 0.117+ 注意**：`codex exec review --uncommitted` 与自定义 `[PROMPT]` **互斥**（只能二选一）。要对未提交变更做**默认**评审：`codex exec review -m gpt-5 --full-auto --uncommitted -o build/codex-code-review-output.md`。要**附带长模板**，改用 `codex exec -s read-only -m gpt-5 --full-auto`，stdin 传入下方模板（并自行在 prompt 里要求模型执行 `git diff`），或改用 `--base main` + `[PROMPT]`（不含 `--uncommitted`）。
+
+**调用方式（通用模板，非 `review` 子命令）：**
+
 ```bash
-codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
+codex exec -m gpt-5 --full-auto -s read-only "{{prompt}}"
 ```
 
+（若你本地的 `-s` 取值不同，以 `codex exec --help` 为准，常见为 `read-only` 而非 `workspace-read`。）
+
 **模板：**
+
 ```
 你是一位代码评审专家，请评审以下代码变更，对照功能规格检查一致性、质量和安全性。
 
@@ -84,6 +92,7 @@ codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
 用于 `[backend]` 类型 task 的 Codex 执行。
 
 **调用方式：**
+
 ```bash
 codex exec -m gpt-5 --full-auto --sandbox workspace-write "{{prompt}}"
 ```
@@ -91,6 +100,7 @@ codex exec -m gpt-5 --full-auto --sandbox workspace-write "{{prompt}}"
 `[simple]` 任务可建议快速模型（由用户确认后切换 `-m` 参数）。
 
 **模板：**
+
 ```
 基于以下规格和设计实现指定的后端任务。
 
@@ -122,11 +132,13 @@ codex exec -m gpt-5 --full-auto --sandbox workspace-write "{{prompt}}"
 用于代码评审通过后：逐条核对 spec 和 design 是否在代码和测试中兑现。不评判代码质量，只关注"有没有做到"。
 
 **调用方式：**
+
 ```bash
 codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
 ```
 
 **模板：**
+
 ```
 你是验证者。逐条核对 spec 中的每项需求，检查代码和测试中是否有对应实现。不评价代码质量，只关注"有没有做到"。输出结构化验证报告。
 
@@ -176,14 +188,15 @@ codex exec -m gpt-5 --full-auto --sandbox workspace-read "{{prompt}}"
 
 ## 变量说明
 
-| 变量 | 来源 | 说明 |
-|------|------|------|
-| `{{design_content}}` | `openspec/changes/<name>/design.md` | 完整设计文档 |
-| `{{spec_content}}` | `openspec/changes/<name>/specs/**/*.md` | 拼接所有 spec |
-| `{{tasks_content}}` | `openspec/changes/<name>/tasks.md` | 完整任务列表 |
-| `{{changed_files}}` | `git diff --name-only` 或手动列出 | 本次变更文件 |
-| `{{task_description}}` | tasks.md 中当前 task 行 | 单个任务描述 |
-| `{{spec_excerpt}}` | 与当前 task 相关的 spec 片段 | 按关键词匹配 |
-| `{{design_excerpt}}` | 与当前 task 相关的 design 片段 | 按关键词匹配 |
-| `{{tech_stack}}` | 项目实际技术栈 | 如 Node.js/Python/Go |
-| `{{output_dir}}` | 任务指定的输出目录 | 如 `src/` |
+
+| 变量                     | 来源                                      | 说明                  |
+| ---------------------- | --------------------------------------- | ------------------- |
+| `{{design_content}}`   | `openspec/changes/<name>/design.md`     | 完整设计文档              |
+| `{{spec_content}}`     | `openspec/changes/<name>/specs/**/*.md` | 拼接所有 spec           |
+| `{{tasks_content}}`    | `openspec/changes/<name>/tasks.md`      | 完整任务列表              |
+| `{{changed_files}}`    | `git diff --name-only` 或手动列出            | 本次变更文件              |
+| `{{task_description}}` | tasks.md 中当前 task 行                     | 单个任务描述              |
+| `{{spec_excerpt}}`     | 与当前 task 相关的 spec 片段                    | 按关键词匹配              |
+| `{{design_excerpt}}`   | 与当前 task 相关的 design 片段                  | 按关键词匹配              |
+| `{{tech_stack}}`       | 项目实际技术栈                                 | 如 Node.js/Python/Go |
+| `{{output_dir}}`       | 任务指定的输出目录                               | 如 `src/`            |

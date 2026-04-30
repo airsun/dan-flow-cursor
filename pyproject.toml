@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "danflow"
 version = "0.2.0"
-description = "Unified session hub for Cursor & Claude Code"
-requires-python = ">=3.11"
+description = "Unified session hub for Cursor, Claude Code, and Codex"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -28,6 +28,10 @@ danflow = "danflow.cli:main"
 include = ["danflow*"]
 
 # Alembic files must ship in the wheel/Docker image or migrations never run.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
 [tool.setuptools.package-data]
 danflow = [
     "alembic.ini",

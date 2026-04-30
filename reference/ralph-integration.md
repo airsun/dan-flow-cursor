@@ -57,6 +57,7 @@ started_at: "{{timestamp}}"
 ```
 
 **配置建议：**
+
 - `max_iterations`: 8（通用场景足够）
 - `completion_promise`: 明确可判断的完成条件
 
@@ -95,6 +96,7 @@ started_at: "{{timestamp}}"
 ```
 
 **配置建议：**
+
 - `max_iterations`: 12（视觉迭代可能需要更多轮次）
 - `completion_promise`: `VISUAL_MATCH`
 
@@ -133,6 +135,7 @@ started_at: "{{timestamp}}"
 ```
 
 **配置建议：**
+
 - `max_iterations`: 10
 - `completion_promise`: `ALL_TESTS_PASS`
 
@@ -140,14 +143,17 @@ started_at: "{{timestamp}}"
 
 ## 配置建议汇总
 
-| 场景 | max_iterations | completion_promise | 说明 |
-|------|---------------|-------------------|------|
-| 通用开发 | 8 | `TASK_COMPLETE` | 一般 3-5 轮完成 |
-| 视觉迭代 | 12 | `VISUAL_MATCH` | 视觉微调可能需要更多轮 |
-| TDD | 10 | `ALL_TESTS_PASS` | 红绿重构循环 |
-| 探索/调研 | 5 | null | 无明确完成条件，到次数停 |
+
+| 场景    | max_iterations | completion_promise | 说明           |
+| ----- | -------------- | ------------------ | ------------ |
+| 通用开发  | 8              | `TASK_COMPLETE`    | 一般 3-5 轮完成   |
+| 视觉迭代  | 12             | `VISUAL_MATCH`     | 视觉微调可能需要更多轮  |
+| TDD   | 10             | `ALL_TESTS_PASS`   | 红绿重构循环       |
+| 探索/调研 | 5              | null               | 无明确完成条件，到次数停 |
+
 
 **安全提示：**
+
 - 始终设置 `max_iterations` 作为安全网（建议不超过 20）
 - `completion_promise` 应是 agent 可客观判断的条件
 - 如需中途停止：删除 `.ralph/scratchpad.md`
@@ -171,10 +177,11 @@ Ralph-loop 依赖 `.cursor/hooks.json` 中注册的 stop hook：
 ```
 
 **流程：**
+
 1. Agent 完成一轮工作 → Cursor 触发 stop hook
 2. `ralph-stop.sh` 检查 `.ralph/scratchpad.md` 是否存在
 3. 存在 → 递增 iteration，构造 followup_message 回传给 agent
 4. Agent 看到 `🔄 Ralph iteration N` 前缀，继续执行 prompt
 5. 循环直到：promise 匹配 / max_iterations 达到 / scratchpad 被删除
 
-**`loop_limit: null`** 很关键——Cursor 默认 loop_limit=5，设为 null 允许无限 hook 循环（实际由 max_iterations 控制）。
+`**loop_limit: null`** 很关键——Cursor 默认 loop_limit=5，设为 null 允许无限 hook 循环（实际由 max_iterations 控制）。

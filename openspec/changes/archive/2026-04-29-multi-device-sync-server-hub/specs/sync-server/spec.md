@@ -104,7 +104,7 @@ The server SHALL expose REST endpoints for the Session Hub frontend to query ses
 
 #### Scenario: List all sessions
 - **WHEN** an authenticated request hits `GET /api/sessions`
-- **THEN** the server SHALL return all sessions grouped by project, with computed state, identity call signs, sub-agent counts, and sorted by activity (active first, then by last modified)
+- **THEN** the server SHALL return all sessions grouped by project, with computed state, identity call signs, sub-agent counts, sorted by activity (active first, then by last modified), and each session SHALL include `lastUpdatedIso` (UTC ISO-8601) and `firstSeenIso` where stored in DB; each `children[]` entry SHALL include `lastUpdatedIso`
 
 #### Scenario: Filter by identity
 - **WHEN** the request includes query parameter `identity=<name>`
@@ -112,7 +112,7 @@ The server SHALL expose REST endpoints for the Session Hub frontend to query ses
 
 #### Scenario: Get session messages
 - **WHEN** an authenticated request hits `GET /api/session/{session_id}`
-- **THEN** the server SHALL return the full message list for that session with role, content, timestamp, and tool metadata
+- **THEN** the server SHALL return the full message list for that session with role, content, raw `ts`, normalized `tsIso` (UTC ISO or null), tool metadata, and session-level `lastUpdatedIso` and `firstSeenIso`
 
 #### Scenario: List projects
 - **WHEN** an authenticated request hits `GET /api/projects`

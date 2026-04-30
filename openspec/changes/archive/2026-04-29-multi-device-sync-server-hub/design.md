@@ -255,7 +255,7 @@ The local hub's API endpoints are a strict subset of the server's. Response shap
 | `GET /sync/status` | Admin: per-identity sync health |
 | `GET /health` | Unauthenticated health check |
 
-**Response shape compatibility**: For `GET /api/sessions`, both modes return the same base fields (`id`, `key`, `source`, `project`, `state`, `snippet`, `inputType`, `children`, `subCount`, `turns`, `msgCount`, `ageSec`, `active`, `lastModified`). Server adds optional fields: `identity` (object with `name`, `callSign`), `device` (string). Frontend shows these when present, ignores when absent.
+**Response shape compatibility**: For `GET /api/sessions`, both modes return the same base fields (`id`, `key`, `source`, `project`, `state`, `snippet`, `inputType`, `children`, `subCount`, `turns`, `msgCount`, `ageSec`, `active`, `lastModified`, `lastUpdatedIso`). DBStore also returns `firstSeenIso` per session; each `children[]` entry includes `lastUpdatedIso`. Server adds optional fields: `identity` (object with `name`, `callSign`), `device` (string). For `GET /api/session/{id}`, responses include `lastUpdatedIso`, DB-only `firstSeenIso`, and per-message `ts` (raw) plus `tsIso` (normalized UTC ISO or null). Frontend shows these when present, ignores when absent.
 
 **`/api/projects` in local mode**: The local hub derives projects by grouping sessions on the `project` string field. Returns `[{name, sessionCount, activeCount, lastActivity}]`. Server returns the same base shape plus `gitRemote`, `aliases`, `identities[]`. No DB needed locally — it's a computed view over existing session data.
 

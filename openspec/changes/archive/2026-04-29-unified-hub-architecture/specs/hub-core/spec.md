@@ -119,7 +119,9 @@ The Hub SHALL expose session query endpoints with identical response shapes rega
 
 #### Scenario: List sessions
 - **WHEN** an authenticated (if auth enabled) request hits `GET /api/sessions`
-- **THEN** the Hub SHALL return all sessions with: id, key, source, project, state, inputType, snippet, children, subCount, turns, msgCount, ageSec, active, lastModified, and optionally identity and device fields
+- **THEN** the Hub SHALL return all sessions with: id, key, source, project, state, inputType, snippet, children, subCount, turns, msgCount, ageSec, active, lastModified, lastUpdatedIso (UTC ISO-8601 with `Z`), and optionally identity and device fields
+- **AND** when DBStore is active, each session SHALL include firstSeenIso (UTC ISO-8601 with `Z`) from `sessions.first_seen`
+- **AND** each entry in children SHALL include lastUpdatedIso when present for that child session
 
 #### Scenario: Filter by identity
 - **WHEN** the request includes `?identity=<name>` and DBStore is active
@@ -127,7 +129,10 @@ The Hub SHALL expose session query endpoints with identical response shapes rega
 
 #### Scenario: Get session detail
 - **WHEN** a request hits `GET /api/session/{id}`
-- **THEN** the Hub SHALL return the full message list for that session
+- **THEN** the Hub SHALL return the full message list for that session with each message including ts (raw string from ingestion) and tsIso (best-effort normalized UTC ISO-8601 with `Z`, or JSON null if unparseable)
+- **AND** message ordering for clients SHALL remain defined by server-side seq, not by ts or tsIso
+- **AND** the response SHALL include lastUpdatedIso for the session
+- **AND** when DBStore is active, the response SHALL include firstSeenIso for the session
 
 #### Scenario: List projects
 - **WHEN** a request hits `GET /api/projects`

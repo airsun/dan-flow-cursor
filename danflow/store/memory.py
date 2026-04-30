@@ -12,8 +12,9 @@ import threading
 import time
 from pathlib import Path
 
-from ..parser import parse_line
+from ..parser import extract_codex_session_meta, parse_line
 from ..state_engine import ACTIVE_THRESHOLD, compute_session_state, clean_snippet
+from ..timefmt import iso_from_unix, normalize_message_ts
 
 
 class MemoryStore:
@@ -22,6 +23,7 @@ class MemoryStore:
         self._poll_interval = poll_interval
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] = {}
+        self._codex_meta_cache: dict[str, dict] = {}
         self._dismissed: set[str] = set()
         self._thread: threading.Thread | None = None
         self._running = False
@@ -66,11 +68,19 @@ class MemoryStore:
                         break
             if not s:
                 return None
+            out_msgs = []
+            for m in s["messages"]:
+                row = dict(m)
+                row["tsIso"] = normalize_message_ts(row.get("ts"))
+                out_msgs.append(row)
             return {
                 "id": s["id"],
                 "source": s["source"],
                 "project": s["project"],
-                "messages": list(s["messages"]),
+                "gitRemote": s.get("gitRemote"),
+                "cwd": s.get("cwd"),
+                "lastUpdatedIso": iso_from_unix(s["last_modified"]),
+                "messages": out_msgs,
             }
 
     async def get_projects(self) -> list[dict]:
@@ -115,10 +125,13 @@ class MemoryStore:
             for source, path, parent_key in found:
                 key = str(path)
                 if key not in self._sessions:
+                    meta = self._source_metadata(path, source)
                     self._sessions[key] = {
-                        "id": self._session_id(path, source),
+                        "id": self._session_id(path, source, meta),
                         "source": source,
-                        "project": self._project_name(path, source),
+                        "project": self._project_name(path, source, meta),
+                        "gitRemote": meta.get("git_remote"),
+                        "cwd": meta.get("cwd"),
                         "messages": [],
                         "file_pos": 0,
                         "last_modified": 0,
@@ -174,6 +187,10 @@ class MemoryStore:
                         parent_file = proj_dir / (parent_name + ".jsonl")
                         parent_key = str(parent_file) if parent_file.exists() else None
                         found.append(("claude-sub", p, parent_key))
+            elif stype == "codex":
+                for p in base.rglob("*.jsonl"):
+                    if p.is_file():
+                        found.append(("codex", p, None))
         return found
 
     def _update_session(self, sess: dict, path: Path, source: str):
@@ -225,19 +242,55 @@ class MemoryStore:
             "key": key,
             "source": s["source"],
             "project": s["project"],
+            "gitRemote": s.get("gitRemote"),
+            "cwd": s.get("cwd"),
             "turns": sum(1 for m in s["messages"] if m["role"] == "user"),
             "msgCount": len(s["messages"]),
             "active": age_sec < ACTIVE_THRESHOLD,
             "lastModified": s["last_modified"],
             "ageSec": age_sec,
+            "lastUpdatedIso": iso_from_unix(s["last_modified"]),
             "state": state_info["state"],
             "snippet": state_info["snippet"],
             "phase": state_info["phase"],
             "inputType": state_info["inputType"],
         }
 
+    def _source_metadata(self, path: Path, source: str) -> dict:
+        if source != "codex":
+            return {}
+        return self._codex_session_meta(path)
+
+    def _codex_session_meta(self, path: Path) -> dict:
+        key = str(path)
+        if key in self._codex_meta_cache:
+            return self._codex_meta_cache[key]
+        meta: dict = {}
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for _ in range(50):
+                    line = f.readline()
+                    if not line:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        parsed = extract_codex_session_meta(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if parsed:
+                        meta = parsed
+                        break
+        except OSError:
+            meta = {}
+        self._codex_meta_cache[key] = meta
+        return meta
+
     @staticmethod
-    def _session_id(path: Path, source: str) -> str:
+    def _session_id(path: Path, source: str, meta: dict | None = None) -> str:
+        if source == "codex":
+            return str((meta or {}).get("id") or path.stem)
         if source in ("cursor", "cursor-sub"):
             return path.stem
         if source == "claude-sub":
@@ -245,7 +298,10 @@ class MemoryStore:
         return path.stem
 
     @staticmethod
-    def _project_name(path: Path, source: str) -> str:
+    def _project_name(path: Path, source: str, meta: dict | None = None) -> str:
+        if source == "codex":
+            cwd = (meta or {}).get("cwd")
+            return Path(cwd).name if cwd else path.stem
         if source == "cursor":
             raw = path.parent.parent.parent.name
         elif source == "cursor-sub":

@@ -1,6 +1,6 @@
 # Dan Flow
 
-Cursor / Claude Code 会话看板：实时看哪些会话在跑、哪些在等你输入。  
+Cursor / Claude Code / Codex 会话看板：实时看哪些会话在跑、哪些在等你输入。
 **一套 `danflow` 程序**：不设数据库 = 本机轻量看板；接上 PostgreSQL = 管理 Hub + 多设备同步。
 
 ---
@@ -46,7 +46,11 @@ Cursor / Claude Code 会话看板：实时看哪些会话在跑、哪些在等�
 
 下面命令里的 **`http://localhost:8000`** 请改成**你实际的管理 Hub 地址（含端口）**，例如 `http://localhost:8480`。
 
+**浏览器向导（推荐）**：若 Hub 尚未初始化，在浏览器打开 Hub 根路径（如 `http://localhost:8480/`）会弹出**首次设置**向导，填写名称即可拿到管理员 token，无需先跑 curl。完成向导后刷新即可进入 Hub 主界面。
+
 ### 1）第一次：创建管理员（仅一次）
+
+也可用 curl（适合脚本或自动化）：
 
 ```bash
 curl -sS -X POST http://localhost:8000/api/setup \
@@ -89,7 +93,7 @@ pip install -e .
 danflow serve
 ```
 
-浏览器打开 **http://localhost:7890**。自动轮询本机 `~/.cursor/projects/`、`~/.claude/projects/` 下的 `.jsonl`。
+浏览器打开 **http://localhost:7890**。自动轮询本机 `~/.cursor/projects/`、`~/.claude/projects/`、`~/.codex/sessions/`、`~/.codex/archived_sessions/` 下的 `.jsonl`。
 
 ### `danflow serve` 常用参数
 
@@ -206,7 +210,7 @@ DB_HOST=192.168.x.x DB_USER=dan DB_NAME=dan-flow \
 | `DANFLOW_CLAUDE_API_KEY` | 已弃用 | — | 仅作 LLM key 回退 |
 | `DANFLOW_IDENTITY_*` | Hub 展示用身份 | — | 无 DB 时前端展示 |
 | `STATIC_HTML_PATH` | 前端 HTML | 容器内默认 | |
-| `DANFLOW_SOURCES` | JSONL 源 JSON | 默认 Cursor+Claude | 仅无 DB 模式 |
+| `DANFLOW_SOURCES` | JSONL 源 JSON | 默认 Cursor+Claude+Codex | 仅无 DB 模式 |
 
 **仅 compose 宿主侧**
 
@@ -289,7 +293,9 @@ token: df_...
 python3 agent/danflow_sync.py
 ```
 
-零第三方依赖（标准库），默认 5s 轮询；断网会进入 OFFLINE 退避，恢复后自动重连。
+零第三方依赖（标准库；若用 `config.yaml` 需本机已装 **PyYAML**），默认 5s 轮询；断网会进入 OFFLINE 退避，恢复后自动重连。
+
+**Python**：仓库**约定基线 3.12.12**（见 `.python-version`），与 Hub 开发环境一致；**不等于** Agent 仅支持该补丁版——脚本仍兼容 **3.10+**，仅在旧系统上可继续用系统 `python3`。
 
 | 配置项 | 默认 | 说明 |
 |--------|------|------|
@@ -298,7 +304,23 @@ python3 agent/danflow_sync.py
 | `poll_interval` | `5` | 秒 |
 | `batch_size` | `65536` | 单次推送字节上限 |
 | `device_name` | 主机名 | 设备展示名 |
-| `sources` | Cursor+Claude 路径 | 自定义 JSONL 根目录 |
+| `sources` | Cursor+Claude+Codex 路径 | 自定义 JSONL 根目录 |
+
+默认 source 等价于：
+
+```yaml
+sources:
+  - type: cursor
+    path: ~/.cursor/projects
+  - type: claude
+    path: ~/.claude/projects
+  - type: codex
+    path: ~/.codex/sessions
+  - type: codex
+    path: ~/.codex/archived_sessions
+```
+
+Codex source 会读取 `session_meta.cwd` / `session_meta.git.repository_url` 来归属项目；对话主线来自 `event_msg.user_message` 与 `event_msg.agent_message`，工具输出只做简短进度摘要。
 
 ---
 
@@ -349,13 +371,34 @@ docker run -d --name danflow-hub \
 
 ## 看板功能
 
-- **Workbench** — 卡片网格，按全部 / 活跃 / Cursor / Claude 筛选  
+- **Workbench** — 卡片网格，按全部 / 活跃 / Cursor / Claude / Codex 筛选
 - **Needs Input 置顶** — 等待输入高亮（BLOCKED / IDLE?）  
 - **状态点** — 执行中 / 等待输入 / 空闲  
 - **子代理** — 主卡片点阵，可展开  
 - **对话详情** — Markdown + 代码高亮  
 - **多身份** — 有 DB 时每人/每设备独立 call sign  
 - **Capabilities** — 前端随 `/api/capabilities` 自适应  
+- **连接态** — 左下角以 **HTTP 结果**为准：`LOCAL`（本机 Hub 且 `/api/sessions` 成功）、`CONNECTED`（管理 Hub 且会话 API 成功）、`HUB`（管理 Hub 已可达但未登录）、`OFFLINE`（失败或非预期状态码）；不再仅凭 `fetch` 完成即显示已连接。
+
+### 会话与时间（API）
+
+看板用 **ISO 8601 UTC**（后缀 `Z`）做「绝对时间」真相源；**`ageSec`** 仍为相对时长（秒），与同一轮响应一起下发，便于列表排序与「几分钟前」文案。
+
+**`GET /api/sessions`** — 每条会话（及 `children[]` 子会话）在原有字段之外包含：
+
+| 字段 | 说明 |
+|------|------|
+| `lastUpdatedIso` | Hub 视角下该会话最后更新时间（DB 为 `sessions.last_updated`；本机 Memory 为 JSONL 文件 `mtime`）。 |
+| `firstSeenIso` | 仅 **DBStore** 返回（`sessions.first_seen`）。MemoryStore 列表**无此字段**。 |
+| `children[].lastUpdatedIso` | 子会话同上，与顶层语义一致。 |
+
+**`GET /api/session/{id}`** — 在 `messages` 之外增加会话级时间；每条消息增加规范化时间：
+
+| 字段 | 说明 |
+|------|------|
+| `lastUpdatedIso` / `firstSeenIso` | 会话级；`firstSeenIso` 仅 **DBStore**。 |
+| `messages[].ts` | 同步/解析入库的原始时间字符串（可能为空或格式因端而异）。 |
+| `messages[].tsIso` | 由 `ts` **尽力解析**得到的 UTC ISO；无法解析时为 JSON **`null`**。消息顺序仍以服务端 **`seq`** 为准，不依赖 `tsIso`。 |
 
 ---
 
@@ -363,13 +406,21 @@ docker run -d --name danflow-hub \
 
 ## 附录
 
+### 设计与安全不变量（注册码 / 子 token）
+
+若参与 **enrollment、scoped token、Bootstrap** 相关实现或评审，见 **[docs/security-invariants.md](docs/security-invariants.md)**（含 I1/I2/I3、Bootstrap 形态 A–D、OpenSpec 引用模板）。变更草案目录：**[openspec/changes/hub-enrollment-scoped-tokens/](openspec/changes/hub-enrollment-scoped-tokens/)**（`proposal.md` / `design.md` / `tasks.md` / `specs/hub-enrollment/spec.md`）。
+
 ### 技术栈
+
+> **Python：「统一到 3.12.12」指约定基线，不是「只允许这一版」。**
+> 仓库用 `.python-version`、Docker 基础镜像等把**默认/协作环境**钉在 **3.12.12**，与 pyenv global 对齐；**兼容范围**仍按各组件声明（例如 Hub 为 **3.12 整段** `>=3.12,<3.13`，Agent 脚本仍可在 **3.10+** 运行）。二者不矛盾。
 
 | 组件 | 技术 |
 |------|------|
+| Python（Hub / CLI） | 约定 **3.12.12**；`pyproject.toml` 要求 **3.12 系列** `>=3.12,<3.13`（非「仅补丁 .12」） |
 | Hub | FastAPI + Uvicorn，`danflow` 包 |
 | 数据库 | PostgreSQL + SQLAlchemy + Alembic（可选） |
-| Agent | Python 3.10+ 标准库 |
+| Agent | 与仓库**同一约定基线 3.12.12**；实现上仍兼容 **3.10+** 标准库（可选 PyYAML）——统一是默认环境，不是收窄兼容声明 |
 | 前端 | 单 HTML + CDN（marked / highlight.js / DOMPurify） |
 
 ### 文档结构说明（为何这样排）

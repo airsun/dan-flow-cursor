@@ -92,6 +92,7 @@
   .conn-ok { background: var(--green); box-shadow: 0 0 4px var(--green); }
   .conn-err { background: var(--red); box-shadow: 0 0 4px var(--red); animation: pulse-amber 1.5s infinite; }
   .conn-local { background: var(--text-dim); }
+  .conn-reachable { background: var(--amber); box-shadow: 0 0 4px var(--amber); }
 
   /* Sidebar items - expanded */
   .session-item {
@@ -117,6 +118,7 @@
   .badge-cursor { background: rgba(91,155,245,0.15); color: var(--blue); }
   .badge-claude { background: rgba(245,158,66,0.15); color: var(--orange); }
   .badge-claude-sub { background: rgba(229,192,123,0.12); color: var(--gold); }
+  .badge-codex { background: rgba(152,195,121,0.14); color: var(--green); }
   .session-item .project-name {
     font-size: 12px; color: var(--text); flex: 1;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -132,6 +134,58 @@
     padding: 8px 0; justify-content: center; align-items: center; border-left: none;
   }
   .sidebar-collapsed .session-item .top-row { justify-content: center; }
+  /* 折叠轨：文字为主，不靠灰点堆列表 */
+  .rail-label {
+    display: none;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    line-height: 1.15;
+    text-align: center;
+    max-width: 48px;
+    padding: 0 2px;
+  }
+  .sidebar-collapsed .session-item.rail-hot .rail-label { display: block; }
+  .sidebar-collapsed .session-item.rail-hot .dot { display: none; }
+  .sidebar-collapsed .session-item.rail-hot .identity-badge { display: none; }
+  .rail-label.waiting { color: var(--amber); }
+  .rail-label.executing { color: var(--green); }
+  .rail-hot-summary {
+    display: none;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-dim);
+    text-align: center;
+    padding: 0 4px 5px;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .sidebar-collapsed .rail-hot-summary { display: block; }
+  .rail-subline {
+    display: none;
+    font-size: 8px;
+    color: var(--text-muted);
+    text-align: center;
+    max-width: 50px;
+    line-height: 1.25;
+    padding: 1px 2px 0;
+    font-variant-numeric: tabular-nums;
+    word-break: break-all;
+  }
+  .sidebar-collapsed .session-item.rail-hot .rail-subline { display: block; }
+  .sidebar-collapsed-empty {
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 12px 6px;
+    line-height: 1.35;
+    cursor: pointer;
+    border-radius: 4px;
+    margin: 4px 2px;
+  }
+  .sidebar-collapsed-empty:hover { color: var(--text-dim); background: var(--bg-hover); }
   .section-label {
     font-size: 9px; font-weight: 600; color: var(--text-muted);
     padding: 10px 12px 3px; text-transform: uppercase; letter-spacing: 1px;
@@ -629,6 +683,7 @@
         <button class="wb-tab" data-tab="active">活跃</button>
         <button class="wb-tab" data-tab="cursor">Cursor</button>
         <button class="wb-tab" data-tab="claude">Claude</button>
+        <button class="wb-tab" data-tab="codex">Codex</button>
       </div>
       <div id="all-cards"></div>
       <div id="wb-empty">
@@ -656,6 +711,7 @@ var currentKey = null;
 var lastMsgCount = 0;
 var autoScroll = true;
 var sidebarCollapsed = false;
+var lastSidebarSessions = [];
 
 var elApp = document.getElementById('app');
 var elList = document.getElementById('session-list');
@@ -674,15 +730,27 @@ var currentTab = 'all';
 var lastSessions = [];
 var hubCaps = {};
 
-fetchJson('/api/capabilities').then(function(caps) {
+function isMgmtHub() {
+  return !!(hubCaps.identityManagement || hubCaps.syncEnabled);
+}
+
+fetch('/api/capabilities').then(function(r) {
+  if (!r.ok) {
+    applyConnMode('offline');
+    return Promise.reject(new Error('capabilities ' + r.status));
+  }
+  return r.json();
+}).then(function(caps) {
   hubCaps = caps || {};
   applyCapabilities();
   checkAuth();
-  connDot.className = 'conn-dot conn-ok';
-  connLabel.textContent = 'CONNECTED';
+  if (isMgmtHub() && !localStorage.getItem('danflow_token')) {
+    applyConnMode('reachable_unauth');
+  }
 }).catch(function() {
-  connDot.className = 'conn-dot conn-err';
-  connLabel.textContent = 'OFFLINE';
+  applyConnMode('offline');
+}).finally(function() {
+  startPolling();
 });
 
 function applyCapabilities() {
@@ -767,16 +835,16 @@ function showSetupModal() {
   inner.className = 'modal-box';
 
   var h2 = document.createElement('h2');
-  h2.textContent = 'Welcome to Dan Flow';
+  h2.textContent = '首次设置管理 Hub';
   inner.appendChild(h2);
 
   var p = document.createElement('p');
-  p.textContent = 'First time setup. Choose an identity name for this device.';
+  p.textContent = '为管理员身份填写名称（无需使用 curl）。完成后请保存下方出现的 token，仅显示一次。';
   inner.appendChild(p);
 
   var input = document.createElement('input');
   input.className = 'modal-input';
-  input.placeholder = 'e.g. gunegg-mbp';
+  input.placeholder = '例如 gunegg-mbp';
   inner.appendChild(input);
 
   var errEl = document.createElement('div');
@@ -785,24 +853,32 @@ function showSetupModal() {
 
   var btn = document.createElement('button');
   btn.className = 'modal-btn';
-  btn.textContent = 'Create Identity';
+  btn.textContent = '创建身份';
   btn.addEventListener('click', function() {
     var name = input.value.trim();
-    if (!name) { errEl.textContent = 'Name required'; return; }
+    if (!name) { errEl.textContent = '请填写名称'; return; }
     btn.disabled = true;
+    errEl.textContent = '';
     fetch('/api/setup', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: name}),
-    }).then(function(r) { return r.json(); }).then(function(data) {
-      if (data.token) {
-        showTokenResult(data.token, data.callSignSuggestions || []);
-      } else {
-        errEl.textContent = data.detail || 'Setup failed';
-        btn.disabled = false;
-      }
+    }).then(function(r) {
+      return r.json().then(function(data) {
+        if (r.ok && data.token) {
+          showTokenResult(data.token, data.callSignSuggestions || []);
+        } else {
+          var msg = '设置失败';
+          if (typeof data.detail === 'string') msg = data.detail;
+          else if (Array.isArray(data.detail)) {
+            msg = data.detail.map(function(d) { return d.msg || ''; }).filter(Boolean).join('；') || msg;
+          } else if (data.detail && typeof data.detail === 'object' && data.detail.message) msg = data.detail.message;
+          errEl.textContent = msg;
+          btn.disabled = false;
+        }
+      });
     }).catch(function() {
-      errEl.textContent = 'Cannot reach server';
+      errEl.textContent = '无法连接服务器';
       btn.disabled = false;
     });
   });
@@ -823,11 +899,11 @@ function showTokenResult(token, suggestions) {
   inner.className = 'modal-box';
 
   var h2 = document.createElement('h2');
-  h2.textContent = 'Identity Created';
+  h2.textContent = '身份已创建';
   inner.appendChild(h2);
 
   var p = document.createElement('p');
-  p.textContent = 'Save this token — it will only be shown once.';
+  p.textContent = '请立即保存 token — 仅显示这一次。Sync Agent 可写入 ~/.dan-flow/config.yaml 的 token 字段。';
   inner.appendChild(p);
 
   var tokenEl = document.createElement('div');
@@ -835,9 +911,33 @@ function showTokenResult(token, suggestions) {
   tokenEl.textContent = token;
   inner.appendChild(tokenEl);
 
+  var copyRow = document.createElement('div');
+  copyRow.style.marginTop = '10px';
+  var copyBtn = document.createElement('button');
+  copyBtn.className = 'modal-btn modal-btn-secondary';
+  copyBtn.type = 'button';
+  copyBtn.textContent = '复制 token';
+  copyBtn.addEventListener('click', function() {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(token).then(function() {
+        copyBtn.textContent = '已复制';
+        setTimeout(function() { copyBtn.textContent = '复制 token'; }, 2000);
+      }).catch(function() { copyBtn.textContent = '复制失败'; });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = token;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); copyBtn.textContent = '已复制'; } catch (e) { copyBtn.textContent = '请手动复制'; }
+      document.body.removeChild(ta);
+    }
+  });
+  copyRow.appendChild(copyBtn);
+  inner.appendChild(copyRow);
+
   if (suggestions.length > 0) {
     var p2 = document.createElement('p');
-    p2.textContent = 'Choose a call sign:';
+    p2.textContent = '选择 call sign：';
     inner.appendChild(p2);
 
     var csContainer = document.createElement('div');
@@ -858,7 +958,7 @@ function showTokenResult(token, suggestions) {
 
   var btn = document.createElement('button');
   btn.className = 'modal-btn';
-  btn.textContent = 'Enter Hub';
+  btn.textContent = '进入 Hub';
   btn.style.marginTop = '16px';
   btn.addEventListener('click', function() {
     localStorage.setItem('danflow_token', token);
@@ -1055,6 +1155,7 @@ document.getElementById('sidebar-toggle').addEventListener('click', function() {
   sidebarCollapsed = !sidebarCollapsed;
   elApp.classList.toggle('sidebar-collapsed', sidebarCollapsed);
   this.textContent = sidebarCollapsed ? '▶' : '◀';
+  renderSessionList(lastSidebarSessions);
 });
 
 var elMain = document.getElementById('main');
@@ -1093,13 +1194,22 @@ function showConversation() {
 function badgeClass(source) {
   if (source === 'cursor' || source === 'cursor-sub') return 'badge-cursor';
   if (source === 'claude') return 'badge-claude';
+  if (source === 'codex') return 'badge-codex';
   return 'badge-claude-sub';
 }
 function badgeText(source) {
   if (source === 'cursor') return 'CUR';
   if (source === 'cursor-sub') return 'CUR↓';
   if (source === 'claude') return 'CC';
+  if (source === 'codex') return 'CDX';
   return 'CC↓';
+}
+function sourceRailAbbrev(source) {
+  if (source === 'cursor') return 'Cr';
+  if (source === 'cursor-sub') return 'C↓';
+  if (source === 'claude') return 'Cl';
+  if (source === 'codex') return 'Cx';
+  return 'Cl↓';
 }
 function ageStr(sec) {
   if (sec < 60) return sec + 's';
@@ -1107,10 +1217,33 @@ function ageStr(sec) {
   if (sec < 86400) return Math.floor(sec/3600) + 'h';
   return Math.floor(sec/86400) + 'd';
 }
+/** API `lastUpdatedIso` / `tsIso`: local absolute string for title & subtitles */
+function formatAbsoluteLocal(iso) {
+  if (!iso) return '';
+  try {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false
+    });
+  } catch (e) {
+    return String(iso);
+  }
+}
+function relativeActivitySuffix(s) {
+  return ageStr(s.ageSec) + ' ago';
+}
 function dotClass(state) {
   if (state === 'executing') return 'dot-executing';
   if (state === 'waiting_input') return 'dot-waiting';
   return 'dot-idle';
+}
+function stateRailLabel(state) {
+  if (state === 'waiting_input') return '待输入';
+  if (state === 'executing') return '运行中';
+  return '';
 }
 function roleIcon(role) {
   var m = {user:'\u{1F464} User', assistant:'\u2726 Assistant', thinking:'\u{1F4AD} Thinking', progress:'\u2699 Progress'};
@@ -1166,6 +1299,9 @@ function cardClass(s) {
 function buildCard(s) {
   var div = document.createElement('div');
   div.className = 'wb-card ' + cardClass(s);
+  if (s.lastUpdatedIso) {
+    div.title = 'Last activity: ' + formatAbsoluteLocal(s.lastUpdatedIso);
+  }
 
   if (s.state === 'waiting_input') {
     var dismiss = document.createElement('button');
@@ -1243,12 +1379,11 @@ function buildCard(s) {
   footer.className = 'card-footer';
 
   var left = document.createElement('span');
-  if (s.state === 'waiting_input') {
-    left.textContent = ageStr(s.ageSec) + ' ago';
-  } else if (s.state === 'executing') {
-    left.textContent = (s.phase || 'working') + ' · ' + ageStr(s.ageSec);
+  var rel = relativeActivitySuffix(s);
+  if (s.state === 'executing') {
+    left.textContent = (s.phase || 'working') + ' · ' + rel;
   } else {
-    left.textContent = ageStr(s.ageSec) + ' ago';
+    left.textContent = rel;
   }
   footer.appendChild(left);
 
@@ -1339,7 +1474,10 @@ function openCardOverlay(s) {
 
   var meta = document.createElement('div');
   meta.className = 'overlay-meta';
-  var metaParts = [s.turns + ' turns', s.msgCount + ' msgs', ageStr(s.ageSec) + ' ago', s.id.substring(0,8) + '…'];
+  var metaParts = [s.turns + ' turns', s.msgCount + ' msgs', relativeActivitySuffix(s), s.id.substring(0,8) + '…'];
+  if (s.lastUpdatedIso) {
+    metaParts.splice(3, 0, formatAbsoluteLocal(s.lastUpdatedIso));
+  }
   metaParts.forEach(function(t) {
     var sp = document.createElement('span');
     sp.textContent = t;
@@ -1384,7 +1522,7 @@ function openCardOverlay(s) {
 
       var mEl = document.createElement('span');
       mEl.className = 'sub-item-meta';
-      mEl.textContent = c.msgCount + ' msgs · ' + ageStr(c.ageSec);
+      mEl.textContent = c.msgCount + ' msgs · ' + relativeActivitySuffix(c);
       item.appendChild(mEl);
 
       item.addEventListener('click', function() {
@@ -1425,6 +1563,8 @@ function filterSessions(sessions, tab) {
     filtered = sessions.filter(function(s) { return s.source === 'cursor'; });
   } else if (tab === 'claude') {
     filtered = sessions.filter(function(s) { return s.source === 'claude' || s.source === 'claude-sub'; });
+  } else if (tab === 'codex') {
+    filtered = sessions.filter(function(s) { return s.source === 'codex'; });
   } else {
     filtered = sessions;
   }
@@ -1432,11 +1572,12 @@ function filterSessions(sessions, tab) {
 }
 
 function updateTabCounts(sessions) {
-  var counts = { all: sessions.length, active: 0, cursor: 0, claude: 0 };
+  var counts = { all: sessions.length, active: 0, cursor: 0, claude: 0, codex: 0 };
   sessions.forEach(function(s) {
     if (s.active) counts.active++;
     if (s.source === 'cursor') counts.cursor++;
     if (s.source === 'claude' || s.source === 'claude-sub') counts.claude++;
+    if (s.source === 'codex') counts.codex++;
   });
   elTabs.querySelectorAll('.wb-tab').forEach(function(t) {
     var tab = t.dataset.tab;
@@ -1481,38 +1622,93 @@ function renderWorkbench(sessions) {
 
 /* ── Sidebar Session List ── */
 function renderSessionList(sessions) {
-  var active = sessions.filter(function(s) { return s.active; });
-  var recent = sessions.filter(function(s) { return !s.active; }).slice(0, 30);
+  lastSidebarSessions = sessions || [];
+  var active = lastSidebarSessions.filter(function(s) { return s.active; });
+  var recent = lastSidebarSessions.filter(function(s) { return !s.active; }).slice(0, 30);
 
   var frag = document.createDocumentFragment();
 
-  if (active.length) {
-    var lbl = document.createElement('div');
-    lbl.className = 'section-label';
-    lbl.textContent = 'Active';
-    frag.appendChild(lbl);
-    active.forEach(function(s) { frag.appendChild(buildSessionItem(s)); });
-  }
-  if (recent.length) {
-    var lbl2 = document.createElement('div');
-    lbl2.className = 'section-label';
-    lbl2.textContent = 'Recent';
-    frag.appendChild(lbl2);
-    recent.forEach(function(s) { frag.appendChild(buildSessionItem(s)); });
+  if (sidebarCollapsed) {
+    var seen = {};
+    var hot = [];
+    lastSidebarSessions.forEach(function(s) {
+      if (s.state !== 'waiting_input' && s.state !== 'executing') return;
+      if (seen[s.key]) return;
+      seen[s.key] = true;
+      hot.push(s);
+    });
+    hot.sort(function(a, b) {
+      if (a.state === b.state) return 0;
+      if (a.state === 'waiting_input') return -1;
+      if (b.state === 'waiting_input') return 1;
+      return 0;
+    });
+    if (hot.length) {
+      var clbl = document.createElement('div');
+      clbl.className = 'section-label';
+      clbl.textContent = '待处理';
+      frag.appendChild(clbl);
+      var sum = document.createElement('div');
+      sum.className = 'rail-hot-summary';
+      sum.textContent = String(hot.length);
+      sum.title = hot.length + ' 条待处理';
+      frag.appendChild(sum);
+      hot.forEach(function(s) { frag.appendChild(buildSessionItem(s, true)); });
+    } else {
+      var empty = document.createElement('div');
+      empty.className = 'sidebar-collapsed-empty';
+      empty.textContent = '无待处理';
+      empty.title = '点击展开侧栏查看全部会话';
+      empty.addEventListener('click', function() {
+        if (sidebarCollapsed) document.getElementById('sidebar-toggle').click();
+      });
+      frag.appendChild(empty);
+    }
+  } else {
+    if (active.length) {
+      var lbl = document.createElement('div');
+      lbl.className = 'section-label';
+      lbl.textContent = 'Active';
+      frag.appendChild(lbl);
+      active.forEach(function(s) { frag.appendChild(buildSessionItem(s, false)); });
+    }
+    if (recent.length) {
+      var lbl2 = document.createElement('div');
+      lbl2.className = 'section-label';
+      lbl2.textContent = 'Recent';
+      frag.appendChild(lbl2);
+      recent.forEach(function(s) { frag.appendChild(buildSessionItem(s, false)); });
+    }
   }
 
   elList.replaceChildren(frag);
-  elStats.textContent = active.length + ' active · ' + sessions.length + ' total';
+  elStats.textContent = active.length + ' active · ' + lastSidebarSessions.length + ' total';
 }
 
-function buildSessionItem(s) {
+function buildSessionItem(s, railHot) {
   var div = document.createElement('div');
-  div.className = 'session-item' + (s.key === currentKey ? ' selected' : '');
+  div.className = 'session-item' + (s.key === currentKey ? ' selected' : '') + (railHot ? ' rail-hot' : '');
   div.dataset.key = s.key;
-  div.dataset.tooltip = s.project;
+  if (s.lastUpdatedIso) {
+    div.title = 'Last activity: ' + formatAbsoluteLocal(s.lastUpdatedIso);
+  }
+  var tip = s.project;
+  if (railHot) {
+    tip += ' · ' + stateRailLabel(s.state);
+    tip += ' · ' + sourceRailAbbrev(s.source) + ' · ' + relativeActivitySuffix(s);
+    if (s.subCount > 0) tip += ' · +' + s.subCount + ' sub';
+  }
+  div.dataset.tooltip = tip;
 
   var top = document.createElement('div');
   top.className = 'top-row';
+
+  if (railHot) {
+    var rail = document.createElement('span');
+    rail.className = 'rail-label ' + (s.state === 'waiting_input' ? 'waiting' : 'executing');
+    rail.textContent = stateRailLabel(s.state);
+    top.appendChild(rail);
+  }
 
   var dot = document.createElement('span');
   dot.className = 'dot ' + dotClass(s.state);
@@ -1544,9 +1740,18 @@ function buildSessionItem(s) {
 
   div.appendChild(top);
 
+  if (railHot) {
+    var subln = document.createElement('div');
+    subln.className = 'rail-subline';
+    var subParts = [sourceRailAbbrev(s.source), relativeActivitySuffix(s)];
+    if (s.subCount > 0) subParts.push('+' + s.subCount);
+    subln.textContent = subParts.join(' · ');
+    div.appendChild(subln);
+  }
+
   var meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = s.turns + '轮 · ' + s.msgCount + ' msgs · ' + ageStr(s.ageSec);
+  meta.textContent = s.turns + '轮 · ' + s.msgCount + ' msgs · ' + relativeActivitySuffix(s);
   div.appendChild(meta);
 
   div.addEventListener('click', function() {
@@ -1571,12 +1776,23 @@ function buildMsgEl(m) {
   label.className = 'msg-label';
   label.textContent = roleIcon(m.role);
 
-  if (m.ts) {
+  var tsRaw = m.tsIso || m.ts;
+  if (tsRaw) {
     var ts = document.createElement('span');
     ts.className = 'msg-ts';
     try {
-      ts.textContent = new Date(m.ts).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-    } catch(e) { ts.textContent = m.ts; }
+      var d = new Date(tsRaw);
+      if (isNaN(d.getTime())) {
+        ts.textContent = String(m.ts || tsRaw);
+      } else {
+        ts.textContent = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        if (m.tsIso) {
+          ts.title = formatAbsoluteLocal(m.tsIso);
+        }
+      }
+    } catch (e) {
+      ts.textContent = String(m.ts || tsRaw);
+    }
     label.appendChild(ts);
   }
   div.appendChild(label);
@@ -1591,13 +1807,25 @@ function buildMsgEl(m) {
 
 var connDot = document.getElementById('conn-dot');
 var connLabel = document.getElementById('conn-label');
-var connOk = true;
+var connMode = 'local_ok';
 
-function setConnState(ok) {
-  if (ok === connOk) return;
-  connOk = ok;
-  connDot.className = 'conn-dot ' + (ok ? 'conn-ok' : 'conn-err');
-  connLabel.textContent = ok ? 'CONNECTED' : 'OFFLINE';
+/** local_ok | connected | reachable_unauth | offline */
+function applyConnMode(mode) {
+  if (mode === connMode) return;
+  connMode = mode;
+  if (mode === 'local_ok') {
+    connDot.className = 'conn-dot conn-local';
+    connLabel.textContent = 'LOCAL';
+  } else if (mode === 'connected') {
+    connDot.className = 'conn-dot conn-ok';
+    connLabel.textContent = 'CONNECTED';
+  } else if (mode === 'reachable_unauth') {
+    connDot.className = 'conn-dot conn-reachable';
+    connLabel.textContent = 'HUB';
+  } else {
+    connDot.className = 'conn-dot conn-err';
+    connLabel.textContent = 'OFFLINE';
+  }
 }
 
 function fetchJson(url) {
@@ -1607,19 +1835,47 @@ function fetchJson(url) {
     opts.headers = {'Authorization': 'Bearer ' + token};
   }
   return fetch(url, opts).then(function(r) {
-    setConnState(true);
+    if (!r.ok) {
+      var err = new Error('HTTP ' + r.status);
+      err.status = r.status;
+      throw err;
+    }
     return r.json();
   });
 }
 
 function loadMessages() {
   if (!currentKey) return Promise.resolve();
-  return fetchJson('/api/session/' + encodeURIComponent(currentKey)).then(function(data) {
-    if (data.error) return;
+  var opts = {};
+  var token = localStorage.getItem('danflow_token');
+  if (token) {
+    opts.headers = {'Authorization': 'Bearer ' + token};
+  }
+  return fetch('/api/session/' + encodeURIComponent(currentKey), opts).then(function(r) {
+    if (r.ok) {
+      applyConnMode(isMgmtHub() ? 'connected' : 'local_ok');
+      return r.json();
+    }
+    if (isMgmtHub() && r.status === 401 && !localStorage.getItem('danflow_token')) {
+      applyConnMode('reachable_unauth');
+    } else {
+      applyConnMode('offline');
+    }
+    return Promise.resolve(null);
+  }).then(function(data) {
+    if (!data || data.error || !Array.isArray(data.messages)) return;
 
     elTitle.textContent = data.project;
     elBcCurrent.textContent = data.project;
-    elSub.textContent = badgeText(data.source) + ' · ' + data.id.substring(0,8) + '… · ' + data.messages.length + ' messages';
+    var subParts = [
+      badgeText(data.source),
+      String(data.id).substring(0, 8) + '…',
+      data.messages.length + ' messages'
+    ];
+    if (data.lastUpdatedIso) {
+      subParts.push(formatAbsoluteLocal(data.lastUpdatedIso));
+    }
+    elSub.textContent = subParts.join(' · ');
 
     if (data.messages.length === lastMsgCount) return;
     lastMsgCount = data.messages.length;
@@ -1635,6 +1891,8 @@ function loadMessages() {
     if (autoScroll) {
       requestAnimationFrame(function() { elMsgs.scrollTop = elMsgs.scrollHeight; });
     }
+  }).catch(function() {
+    applyConnMode('offline');
   });
 }
 
@@ -1644,19 +1902,42 @@ function poll() {
   if (hubCaps.identityManagement && elIdentityFilter && elIdentityFilter.value) {
     url += '?identity=' + encodeURIComponent(elIdentityFilter.value);
   }
-  fetchJson(url).then(function(sessions) {
-    renderSessionList(sessions);
-    updateIdentityFilter(sessions);
-    if (currentKey) {
-      return loadMessages();
-    } else {
-      renderWorkbench(sessions);
+  var opts = {};
+  var token = localStorage.getItem('danflow_token');
+  if (token) {
+    opts.headers = {'Authorization': 'Bearer ' + token};
+  }
+  fetch(url, opts).then(function(r) {
+    if (r.ok) {
+      return r.json().then(function(sessions) {
+        if (!Array.isArray(sessions)) {
+          sessions = [];
+        }
+        applyConnMode(isMgmtHub() ? 'connected' : 'local_ok');
+        renderSessionList(sessions);
+        updateIdentityFilter(sessions);
+        if (currentKey) {
+          return loadMessages();
+        }
+        renderWorkbench(sessions);
+      });
     }
-  }).catch(function(){ setConnState(false); });
+    if (isMgmtHub() && r.status === 401 && !localStorage.getItem('danflow_token')) {
+      applyConnMode('reachable_unauth');
+      return;
+    }
+    applyConnMode('offline');
+  }).catch(function() {
+    applyConnMode('offline');
+  });
 }
 
-poll();
-setInterval(poll, 2000);
+var pollTimer = null;
+function startPolling() {
+  if (pollTimer) return;
+  poll();
+  pollTimer = setInterval(poll, 2000);
+}
 </script>
 </body>
 </html>

@@ -106,6 +106,8 @@ class Settings(BaseSettings):
         return [
             {"type": "cursor", "path": str(home / ".cursor" / "projects")},
             {"type": "claude", "path": str(home / ".claude" / "projects")},
+            {"type": "codex", "path": str(home / ".codex" / "sessions")},
+            {"type": "codex", "path": str(home / ".codex" / "archived_sessions")},
         ]
 
     @property

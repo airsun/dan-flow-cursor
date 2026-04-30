@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Dan Flow Sync Agent — pushes local JSONL sessions to remote server.
 
-Zero external dependencies. Uses only Python 3.10+ standard library.
-Config: ~/.dan-flow/config.json
+Zero external dependencies for the hot path (stdlib only; optional PyYAML if you use config.yaml).
+
+约定基线 **3.12.12**（与仓库 ``.python-version``、Hub 开发环境一致）：「统一」指默认使用该版本，**不是**仅支持这一补丁版。
+实现仍兼容 **3.10+** stdlib，便于仅有系统旧 ``python3`` 的环境直接运行。
+
+Config: ~/.dan-flow/config.json or config.yaml
 State:  ~/.dan-flow/sync-state.json
 """
 
@@ -30,6 +34,8 @@ STATE_FILE = CONFIG_DIR / "sync-state.json"
 DEFAULT_SOURCES = [
     {"type": "cursor", "path": str(Path.home() / ".cursor" / "projects")},
     {"type": "claude", "path": str(Path.home() / ".claude" / "projects")},
+    {"type": "codex", "path": str(Path.home() / ".codex" / "sessions")},
+    {"type": "codex", "path": str(Path.home() / ".codex" / "archived_sessions")},
 ]
 
 log = logging.getLogger("danflow-sync")
@@ -123,17 +129,71 @@ def discover_files(sources: list[dict]) -> list[dict]:
                     parent = str(parent_file) if parent_file.exists() else None
                     found.append(_file_entry(p, "claude-sub", proj_dir, parent))
 
+        elif stype == "codex":
+            for p in base.rglob("*.jsonl"):
+                if not p.is_file():
+                    continue
+                meta = read_codex_session_meta(p)
+                cwd = meta.get("cwd")
+                proj_dir = Path(cwd).expanduser() if cwd else p.parent
+                found.append(_file_entry(
+                    p,
+                    "codex",
+                    proj_dir,
+                    None,
+                    git_remote=meta.get("git_remote"),
+                    project_hint=Path(cwd).name if cwd else None,
+                ))
+
     return found
 
 
-def _file_entry(path: Path, source: str, proj_dir: Path, parent_path: str | None) -> dict:
+def _file_entry(
+    path: Path,
+    source: str,
+    proj_dir: Path,
+    parent_path: str | None,
+    *,
+    git_remote: str | None = None,
+    project_hint: str | None = None,
+) -> dict:
     return {
         "path": str(path),
         "source": source,
         "size": path.stat().st_size,
         "project_dir": str(proj_dir),
         "parent_path": parent_path,
+        "git_remote": git_remote,
+        "project_hint": project_hint,
     }
+
+
+def read_codex_session_meta(path: Path) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for _ in range(50):
+                line = f.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if obj.get("type") != "session_meta":
+                    continue
+                payload = obj.get("payload") or {}
+                git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
+                return {
+                    "id": payload.get("id"),
+                    "cwd": payload.get("cwd"),
+                    "git_remote": git.get("repository_url"),
+                }
+    except OSError:
+        return {}
+    return {}
 
 
 # ── Project metadata ────────────────────────────────────────────
@@ -337,8 +397,8 @@ class SyncAgent:
                 if f["size"] <= local_offset:
                     continue
 
-                git_remote = get_git_remote(f["project_dir"])
-                project_hint = get_project_hint(f["project_dir"])
+                git_remote = f.get("git_remote") or get_git_remote(f["project_dir"])
+                project_hint = f.get("project_hint") or get_project_hint(f["project_dir"])
 
                 try:
                     with open(f["path"], "r", encoding="utf-8", errors="replace") as fh:
