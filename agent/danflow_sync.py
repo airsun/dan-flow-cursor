@@ -370,7 +370,9 @@ class SyncAgent:
                 if self.client.health_check():
                     self._transition_online("post-wake health check passed")
                     files = discover_files(self.cfg["sources"])
-                    self._do_handshake(files)
+                    if not self._do_handshake(files):
+                        self._transition_offline("post-wake re-handshake failed")
+                        continue
                 else:
                     self._transition_offline("post-wake health check failed")
 
@@ -380,7 +382,9 @@ class SyncAgent:
                 if self.client.health_check():
                     self._transition_online("health probe succeeded")
                     files = discover_files(self.cfg["sources"])
-                    self._do_handshake(files)
+                    if not self._do_handshake(files):
+                        self._transition_offline("re-handshake failed")
+                        continue
                 else:
                     time.sleep(self.health_interval)
                     self.health_interval = min(self.health_interval * 2, HEALTH_INTERVAL_MAX)

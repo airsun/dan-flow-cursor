@@ -59,15 +59,15 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    from .routers import capabilities, health, sessions
+    from .routers import capabilities, health, sessions, sync
     app.include_router(capabilities.router)
     app.include_router(sessions.router)
     app.include_router(health.router)
+    app.include_router(sync.router)
 
     if settings.has_db:
-        from .routers import identities, sync
+        from .routers import identities
         app.include_router(identities.router)
-        app.include_router(sync.router)
 
     static_html = settings.static_html
 
